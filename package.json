@@ -1,0 +1,9 @@
+{
+  "name": "vizito-signalas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "push": "node scripts/git-bot.mjs push -u origin main",
+    "pull": "node scripts/git-bot.mjs pull origin main"
+  }
+}
