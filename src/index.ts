@@ -1,5 +1,5 @@
 import { runChecks } from "./check/run";
-import { seed } from "./dev/seed";
+import { seed, unseed } from "./dev/seed";
 import type { Env } from "./env";
 import { runProbe } from "./ipr/probe";
 
@@ -14,6 +14,12 @@ export default {
       const adminChatId = Number(env.ADMIN_CHAT_ID);
       if (!Number.isSafeInteger(adminChatId)) return Response.json({ error: "ADMIN_CHAT_ID is not set" }, { status: 500 });
       return Response.json(await seed(env.DB, adminChatId));
+    }
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/unseed") {
+      const id = Number(url.searchParams.get("id"));
+      if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
+      const deleted = await unseed(env.DB, id);
+      return Response.json({ id, deleted }, { status: deleted ? 200 : 404 });
     }
     return new Response("Not found", { status: 404 });
   },

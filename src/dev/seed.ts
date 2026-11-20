@@ -16,7 +16,21 @@ export const SEED_WATCHES: { label: string; criteria: WatchCriteria; untilDate: 
     criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0 },
     untilDate: "2027-03-15",
   },
+  {
+    label: "Vilnius cardiologist, adults, any date",
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0 },
+    untilDate: null,
+  },
 ];
+
+/** Deletes a watch and its notified rows. Returns whether a watch was removed. */
+export async function unseed(db: D1Database, watchId: number): Promise<boolean> {
+  const [, removed] = await db.batch([
+    db.prepare(`DELETE FROM notified WHERE watch_id = ?1`).bind(watchId),
+    db.prepare(`DELETE FROM watches WHERE id = ?1`).bind(watchId),
+  ]);
+  return (removed?.meta.changes ?? 0) > 0;
+}
 
 /** Inserts the admin user and the acceptance watches. Idempotent. */
 export async function seed(db: D1Database, adminChatId: number, now = Date.now()) {
