@@ -8,6 +8,15 @@ export interface DigestSlot {
   service: string;
   organization: string | null;
   url: string;
+  /** Visit needs a referral (siuntimas). */
+  referralRequired: boolean;
+  /** Patient pays (not covered by Ligonių kasos / PSDF). */
+  paid: boolean;
+}
+
+/** Escapes text for Telegram parse_mode HTML. */
+export function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 const lithuanianDate = new Intl.DateTimeFormat("lt-LT", {
@@ -53,7 +62,7 @@ function surname(doctor: string | null): string {
   return parts[parts.length - 1]!;
 }
 
-/** Digest text + one button per slot. `slots` must be sorted by time. */
+/** Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time. */
 export function digestMessage(slots: DigestSlot[], label: string): { text: string; buttons: InlineButton[] } {
   const orgs = [...new Set(slots.map((s) => s.organization).filter((o): o is string => !!o).map(shortOrganization))];
   const header = [orgs.join(", "), label].filter((s) => s !== "").join(" · ");
@@ -64,15 +73,19 @@ export function digestMessage(slots: DigestSlot[], label: string): { text: strin
     const day = vilniusDate(s.date);
     if (day !== currentDay) {
       if (currentDay) lines.push("");
-      lines.push(`📅 ${lithuanianDay(s.date)}`);
+      lines.push(`📅 ${escapeHtml(lithuanianDay(s.date))}`);
       currentDay = day;
+    } else {
+      lines.push("");
     }
-    lines.push(s.doctor ? `${vilniusTime(s.date)} – ${s.doctor}` : vilniusTime(s.date));
-    lines.push(`         ${s.service}`);
+    const time = `<b>${vilniusTime(s.date)}</b>`;
+    lines.push(s.doctor ? `${time} – ${escapeHtml(s.doctor)}` : time);
+    const tags = (s.referralRequired ? " · reikia siuntimo" : "") + (s.paid ? " · mokamas" : "");
+    lines.push(`<i>${escapeHtml(s.service)}${tags}</i>`);
   }
   const body = lines.join("\n");
 
-  const text = ["🔔 Atsirado laisvų laikų", header].filter((s) => s !== "").join("\n") + "\n\n" + body + "\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).";
+  const text = ["🔔 Atsirado laisvų laikų", escapeHtml(header)].filter((s) => s !== "").join("\n") + "\n\n" + body + "\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).";
 
   const timeCount = new Map<string, number>();
   for (const s of slots) timeCount.set(vilniusTime(s.date), (timeCount.get(vilniusTime(s.date)) ?? 0) + 1);

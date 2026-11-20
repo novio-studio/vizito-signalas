@@ -12,15 +12,17 @@ export interface InlineButton {
   url: string;
 }
 
-/** Sends a plain-text message with one URL button per row. Resolves only when Telegram answers ok:true. Never puts the token in errors. */
+/** Sends a message (plain text unless parseMode is set) with one URL button per row. Resolves only when Telegram answers ok:true. Never puts the token in errors. */
 export async function sendTelegram(
   fetchFn: typeof fetch,
   token: string,
   chatId: number | string,
   text: string,
   buttons: InlineButton[] = [],
+  parseMode?: "HTML",
 ): Promise<void> {
   const body: Record<string, unknown> = { chat_id: chatId, text, link_preview_options: { is_disabled: true } };
+  if (parseMode) body.parse_mode = parseMode;
   if (buttons.length) body.reply_markup = { inline_keyboard: buttons.map((b) => [b]) };
   let response: Response;
   try {

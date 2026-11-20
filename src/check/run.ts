@@ -265,6 +265,31 @@ export function appointmentUrl(found: FoundSlot): string {
   return url.href;
 }
 
+type Coded = { type?: string | null; name?: string | null } | null | undefined;
+
+/** Slot-level value first (IPR fills only `name` there), then the summary group's coded value. */
+function codedField(found: FoundSlot, key: "fundType" | "referralNeed"): Coded[] {
+  return [found.slot[key] as Coded, found.group[key]];
+}
+
+/** referralNeed: type "T" / name "Su siuntimu" means a referral is required. */
+export function needsReferral(found: FoundSlot): boolean {
+  for (const v of codedField(found, "referralNeed")) {
+    if (v?.type) return v.type === "T";
+    if (v?.name) return /^su siuntimu/iu.test(v.name.trim());
+  }
+  return false;
+}
+
+/** fundType: type "M" / name like "Pacientas" or "Mokamas" means the patient pays; "N" / "Ligonių kasos" is PSDF. */
+export function isPaid(found: FoundSlot): boolean {
+  for (const v of codedField(found, "fundType")) {
+    if (v?.type) return v.type === "M";
+    if (v?.name) return /pacient|mokam/iu.test(v.name);
+  }
+  return false;
+}
+
 function doctorName(found: FoundSlot): string | null {
   const name = found.slot.specialist?.fullName;
   return typeof name === "string" && name.trim() !== "" ? titleCaseName(name) : null;
@@ -288,6 +313,8 @@ function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof diges
     service: found.group.healthcareServiceName,
     organization: found.group.organizationName ?? null,
     url: appointmentUrl(found),
+    referralRequired: needsReferral(found),
+    paid: isPaid(found),
   }));
   return digestMessage(items, watchLabel(watch, slots));
 }
@@ -320,7 +347,7 @@ async function notifyWatch(
     fresh.map(([, found]) => found),
   );
   try {
-    await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, watch.chat_id, text, buttons);
+    await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, watch.chat_id, text, buttons, "HTML");
   } catch (error) {
     if (error instanceof BudgetExceededError) return { sent: 0, error: null, budgetExhausted: true };
     if (error instanceof TelegramError) return { sent: 0, error: error.message, budgetExhausted: false };

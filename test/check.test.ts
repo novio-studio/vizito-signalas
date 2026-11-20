@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { queryKey, type WatchCriteria } from "../src/check/criteria";
-import { lithuanianDay, shortOrganization, titleCaseName } from "../src/check/digest";
+import { escapeHtml, lithuanianDay, shortOrganization, titleCaseName } from "../src/check/digest";
 import { GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
 import { vilniusEndOfDay } from "../src/check/time";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, setWatchStatus, WatchLimitError } from "../src/db/watches";
@@ -24,12 +24,20 @@ interface Group {
   name: string;
   earliest: number;
   practitionerId?: number | null;
+  /** Summary fundType.type, default "N" (Ligonių kasos). */
+  fund?: string;
+  /** Summary referralNeed.type, default "T" (Su siuntimu). */
+  referral?: string;
 }
 interface Slot {
   id: number;
   date: number;
   doctorId?: number;
   doctor?: string;
+  service?: string;
+  /** Slot-level names; IPR leaves `type` null there. */
+  fundName?: string;
+  referralName?: string;
 }
 
 /** Programmable fake of IPR + Telegram. Records every request. */
@@ -59,8 +67,8 @@ class FakeNet {
             practitionerId: g.practitionerId ?? null,
             healthcareServiceId: g.serviceId,
             healthcareServiceName: g.name,
-            fundType: { type: "N" },
-            referralNeed: { type: "T" },
+            fundType: { type: g.fund ?? "N", name: null },
+            referralNeed: { type: g.referral ?? "T", name: null },
             organizationId: ORG,
             organizationName: "Kauno klinikos",
             earliestTime: g.earliest,
@@ -78,6 +86,8 @@ class FakeNet {
             id: s.id,
             date: s.date,
             specialist: { id: s.doctorId ?? 9000000001, fullName: s.doctor ?? "Jonas Jonaitis" },
+            ...(s.fundName !== undefined && { fundType: { type: null, name: s.fundName, isEnabled: null } }),
+            ...(s.referralName !== undefined && { referralNeed: { type: null, name: s.referralName, isEnabled: null } }),
           })),
         });
     }
@@ -137,8 +147,9 @@ describe("checking flow", () => {
     const msg = net.messages[0];
     expect(msg.chat_id).toBe(USER);
     expect(msg.text).toBe(
-      "🔔 Atsirado laisvų laikų\nKauno klinikos · Dermatovenerologas\n\n📅 2026 m. gruodžio 1 d., antradienis\n09:40 – Ona Onaitė\n         Dermatovenerologija (Bendroji) II lygis\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
+      "🔔 Atsirado laisvų laikų\nKauno klinikos · Dermatovenerologas\n\n📅 2026 m. gruodžio 1 d., antradienis\n<b>09:40</b> – Ona Onaitė\n<i>Dermatovenerologija (Bendroji) II lygis · reikia siuntimo</i>\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
     );
+    expect(msg.parse_mode).toBe("HTML");
     expect(msg.text).not.toMatch(/IPR/i);
     expect(msg.reply_markup.inline_keyboard).toHaveLength(1);
     expect(msg.reply_markup.inline_keyboard[0][0]).toEqual({
@@ -174,7 +185,7 @@ describe("checking flow", () => {
     await run();
     expect(net.messages).toHaveLength(1);
     expect(net.messages[0].text).toContain("gruodžio 15 d.");
-    expect(net.messages[0].text).toContain("23:30 – ");
+    expect(net.messages[0].text).toContain("<b>23:30</b> – ");
     expect(net.messages[0].text).not.toContain("00:10");
     const cal = net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams;
     expect(Number(cal.get("rightBound"))).toBe(lt("2026-12-16T00:00") - 1);
@@ -214,10 +225,10 @@ describe("checking flow", () => {
     expect(report.notificationsSent).toBe(1);
     expect(net.messages).toHaveLength(1);
     const { text, reply_markup } = net.messages[0];
-    expect(text.match(/^\d\d:\d\d – /gm)).toEqual(["08:00 – ", "09:00 – ", "11:00 – ", "12:00 – ", "09:00 – "]);
+    expect(text.match(/^<b>\d\d:\d\d<\/b> – /gm)).toEqual(["08:00", "09:00", "11:00", "12:00", "09:00"].map((t) => `<b>${t}</b> – `));
     expect(text.match(/📅 .*/g)).toEqual(["📅 2026 m. gruodžio 1 d., antradienis", "📅 2026 m. gruodžio 2 d., trečiadienis"]);
-    expect(text).toContain("08:00 – Rūta Čepaitė-Šeškė\n         Derma\n09:00");
-    expect(text).toContain("12:00 – Rūta Čepaitė-Šeškė\n         Derma\n\n📅 2026 m. gruodžio 2 d.");
+    expect(text).toContain("<b>08:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n<b>09:00</b>");
+    expect(text).toContain("<b>12:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n📅 2026 m. gruodžio 2 d.");
     expect(text).not.toContain("10:00");
     expect(reply_markup.inline_keyboard.map((r: any[]) => (expect(r).toHaveLength(1), r[0].text))).toEqual([
       "Registruotis 08:00",
@@ -257,10 +268,42 @@ describe("checking flow", () => {
       Number(q.get("date")) === lt("2026-12-03T00:00") ? [{ id: 3, date: lt("2026-12-03T08:30") }] : [...base, { id: 2, date: lt("2026-12-10T11:00") }];
     expect((await run({ now: NOW + 30 * 60_000 })).notificationsSent).toBe(1);
     expect(net.messages).toHaveLength(1);
-    expect(net.messages[0].text).toContain("08:30 – ");
+    expect(net.messages[0].text).toContain("<b>08:30</b> – ");
     expect(net.messages[0].text).not.toContain("10:00");
     expect(net.messages[0].reply_markup.inline_keyboard).toHaveLength(1);
     expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-03T08:30")).toISOString() });
+  });
+
+  it("escapes HTML in every dynamic field", async () => {
+    await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "A&B <test>" }, untilDate: null }, NOW);
+    oneDay("2026-12-01", [{ id: 1, date: lt("2026-12-01T10:00"), doctor: "ONA <B> & CO" }], "Derma <script>&amp;</script>");
+    await run();
+    const { text, parse_mode } = net.messages[0];
+    expect(parse_mode).toBe("HTML");
+    expect(text).toContain("Kauno klinikos · A&amp;B &lt;test&gt;\n");
+    expect(text).toContain("<b>10:00</b> – Ona &lt;b&gt; &amp; Co\n");
+    expect(text).toContain("<i>Derma &lt;script&gt;&amp;amp;&lt;/script&gt; · reikia siuntimo</i>");
+    expect(text.replace(/<\/?[bi]>/g, "")).not.toMatch(/[<>]/);
+    expect(escapeHtml("a & <b> > c")).toBe("a &amp; &lt;b&gt; &gt; c");
+  });
+
+  it("tags: slot-level names win, summary type codes are the fallback", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-01T08:00"), fund: "M", referral: "T" }];
+    net.calendar = () => [lt("2026-12-01T00:00")];
+    net.slots = () => [
+      { id: 1, date: lt("2026-12-01T08:00") }, // summary codes: M + T
+      { id: 2, date: lt("2026-12-01T09:00"), fundName: "Ligonių kasos", referralName: "Su siuntimu" },
+      { id: 3, date: lt("2026-12-01T10:00"), fundName: "Pacientas", referralName: "Be siuntimo" },
+      { id: 4, date: lt("2026-12-01T11:00"), fundName: "Ligonių kasos", referralName: "Be siuntimo" },
+    ];
+    await run();
+    expect(net.messages[0].text.match(/<i>.*<\/i>/g)).toEqual([
+      "<i>Derma · reikia siuntimo · mokamas</i>",
+      "<i>Derma · reikia siuntimo</i>",
+      "<i>Derma · mokamas</i>",
+      "<i>Derma</i>",
+    ]);
   });
 
   it("until_date is still respected together with the frontier", async () => {
