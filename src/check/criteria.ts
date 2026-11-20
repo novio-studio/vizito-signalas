@@ -12,6 +12,8 @@ export interface WatchCriteria {
   referralNeedType?: number;
   /** Children's services are ignored unless this is true. */
   includeChildren?: boolean;
+  /** Human label shown in notifications, e.g. "Dermatovenerologas". Not part of query_key. */
+  label?: string;
 }
 
 /** The IPR summary query for a watch. Only these fields go into query_key. */

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { queryKey, type WatchCriteria } from "../src/check/criteria";
-import { GROUP_START_COST, MAX_NOTIFICATIONS_PER_WATCH, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
+import { lithuanianDay, shortOrganization, titleCaseName } from "../src/check/digest";
+import { GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
 import { vilniusEndOfDay } from "../src/check/time";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, setWatchStatus, WatchLimitError } from "../src/db/watches";
 import type { Env } from "../src/env";
@@ -127,20 +128,25 @@ describe("checking flow", () => {
     expect(await row("SELECT last_status, last_checked_at FROM watches WHERE id = ?", id)).toEqual({ last_status: "ok", last_checked_at: NOW });
   });
 
-  it("matching visit sends exactly one message with the IPR button", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
-    oneDay("2026-12-01", [{ id: 9001, date: lt("2026-12-01T09:40"), doctorId: 555, doctor: "Ona Onaitė" }]);
+  it("matching visit sends exactly one digest with a registration button", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "Dermatovenerologas" }, untilDate: "2027-03-15" }, NOW);
+    oneDay("2026-12-01", [{ id: 9001, date: lt("2026-12-01T09:40"), doctorId: 555, doctor: "ONA ONAITĖ" }]);
     const report = await run();
     expect(report.notificationsSent).toBe(1);
     expect(net.messages).toHaveLength(1);
     const msg = net.messages[0];
     expect(msg.chat_id).toBe(USER);
-    expect(msg.text).toBe("Atsirado laisvas laikas\n2026-12-01 09:40\nOna Onaitė\nDermatovenerologija (Bendroji) II lygis\nKauno klinikos");
+    expect(msg.text).toBe(
+      "🔔 Atsirado laisvų laikų\nKauno klinikos · Dermatovenerologas\n\n📅 2026 m. gruodžio 1 d., antradienis\n09:40 – Ona Onaitė\n         Dermatovenerologija (Bendroji) II lygis\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
+    );
+    expect(msg.text).not.toMatch(/IPR/i);
+    expect(msg.reply_markup.inline_keyboard).toHaveLength(1);
     expect(msg.reply_markup.inline_keyboard[0][0]).toEqual({
-      text: "Atidaryti IPR",
+      text: "Registruotis 09:40",
       url: "https://ipr.esveikata.lt/appointment/9001?healthCareService=145&practitionerId=555",
     });
     expect(await row("SELECT appointment_id FROM notified WHERE watch_id = ?", id)).toEqual({ appointment_id: "9001" });
+    expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-01T09:40")).toISOString() });
     // Calendar uses group-derived filters and starts at the group's earliest time.
     const cal = net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams;
     expect(Object.fromEntries(cal)).toMatchObject({ paymentType: "1", referralNeedType: "1", healthCareServiceId: "145", leftBound: String(lt("2026-12-01T09:40")) });
@@ -167,7 +173,9 @@ describe("checking flow", () => {
     ]);
     await run();
     expect(net.messages).toHaveLength(1);
-    expect(net.messages[0].text).toContain("2027-03-15 23:30");
+    expect(net.messages[0].text).toContain("gruodžio 15 d.");
+    expect(net.messages[0].text).toContain("23:30 – ");
+    expect(net.messages[0].text).not.toContain("00:10");
     const cal = net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams;
     expect(Number(cal.get("rightBound"))).toBe(lt("2026-12-16T00:00") - 1);
     expect(vilniusEndOfDay("2027-03-15")).toBeLessThan(Date.parse("2027-03-15T23:59:59.999Z"));
@@ -194,14 +202,77 @@ describe("checking flow", () => {
     expect(Number(cal.get("rightBound"))).toBe(lt("2026-12-01T08:00") + 31 * 86_400_000 - 1);
   });
 
-  it(`sends at most ${MAX_NOTIFICATIONS_PER_WATCH} earliest new appointments per run`, async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
-    oneDay("2026-12-01", [8, 9, 10, 11, 12, 13, 14].reverse().map((h) => ({ id: h, date: lt(`2026-12-01T${String(h).padStart(2, "0")}:00`) })));
-    await run();
-    expect(net.messages.map((m) => m.text.split("\n")[1])).toEqual(["08", "09", "10", "11", "12"].map((h) => `2026-12-01 ${h}:00`));
+  it(`one digest per run with the ${MAX_SLOTS_PER_DIGEST} earliest slots, grouped by date`, async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-01T08:00") }];
+    net.calendar = () => [lt("2026-12-01T00:00"), lt("2026-12-02T00:00")];
+    net.slots = (q) =>
+      Number(q.get("date")) === lt("2026-12-01T00:00")
+        ? [12, 9, 8, 11].map((h) => ({ id: h, date: lt(`2026-12-01T${String(h).padStart(2, "0")}:00`), doctor: "RŪTA ČEPAITĖ-ŠEŠKĖ" }))
+        : [10, 9].map((h) => ({ id: 100 + h, date: lt(`2026-12-02T${String(h).padStart(2, "0")}:00`), doctor: h === 9 ? "ĖGLĖ ŪSAITĖ" : "JONAS ŽUKAS" }));
+    const report = await run();
+    expect(report.notificationsSent).toBe(1);
+    expect(net.messages).toHaveLength(1);
+    const { text, reply_markup } = net.messages[0];
+    expect(text.match(/^\d\d:\d\d – /gm)).toEqual(["08:00 – ", "09:00 – ", "11:00 – ", "12:00 – ", "09:00 – "]);
+    expect(text.match(/📅 .*/g)).toEqual(["📅 2026 m. gruodžio 1 d., antradienis", "📅 2026 m. gruodžio 2 d., trečiadienis"]);
+    expect(text).toContain("08:00 – Rūta Čepaitė-Šeškė\n         Derma\n09:00");
+    expect(text).toContain("12:00 – Rūta Čepaitė-Šeškė\n         Derma\n\n📅 2026 m. gruodžio 2 d.");
+    expect(text).not.toContain("10:00");
+    expect(reply_markup.inline_keyboard.map((r: any[]) => (expect(r).toHaveLength(1), r[0].text))).toEqual([
+      "Registruotis 08:00",
+      "Registruotis 09:00 Čepaitė-Šeškė",
+      "Registruotis 11:00",
+      "Registruotis 12:00",
+      "Registruotis 09:00 Ūsaitė",
+    ]);
+    expect(reply_markup.inline_keyboard[4][0].url).toBe("https://ipr.esveikata.lt/appointment/109?healthCareService=145&practitionerId=9000000001");
+    expect(await row("SELECT COUNT(*) AS n FROM notified WHERE watch_id = ?", id)).toEqual({ n: 5 });
+    expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-02T09:00")).toISOString() });
+
+    // Same data again: the remaining 10:00 slot is later than the frontier.
     net.reset();
-    await run({ now: NOW + 1 });
-    expect(net.messages).toHaveLength(2);
+    expect((await run({ now: NOW + 15 * 60_000 })).notificationsSent).toBe(0);
+    expect(net.messages).toHaveLength(0);
+  });
+
+  it("frontier: a new earlier slot sends one digest, a new later slot sends none", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const base = [{ id: 1, date: lt("2026-12-10T10:00") }];
+    oneDay("2026-12-10", base);
+    await run();
+    expect(net.messages).toHaveLength(1);
+
+    // Later slot appears: nothing.
+    net.reset();
+    oneDay("2026-12-10", [...base, { id: 2, date: lt("2026-12-10T11:00") }]);
+    expect((await run({ now: NOW + 15 * 60_000 })).notificationsSent).toBe(0);
+    expect(net.messages).toHaveLength(0);
+
+    // Cancellation frees an earlier slot: one digest with just that slot.
+    net.reset();
+    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-03T08:30") }];
+    net.calendar = () => [lt("2026-12-03T00:00"), lt("2026-12-10T00:00")];
+    net.slots = (q) =>
+      Number(q.get("date")) === lt("2026-12-03T00:00") ? [{ id: 3, date: lt("2026-12-03T08:30") }] : [...base, { id: 2, date: lt("2026-12-10T11:00") }];
+    expect((await run({ now: NOW + 30 * 60_000 })).notificationsSent).toBe(1);
+    expect(net.messages).toHaveLength(1);
+    expect(net.messages[0].text).toContain("08:30 – ");
+    expect(net.messages[0].text).not.toContain("10:00");
+    expect(net.messages[0].reply_markup.inline_keyboard).toHaveLength(1);
+    expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-03T08:30")).toISOString() });
+  });
+
+  it("until_date is still respected together with the frontier", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
+    oneDay("2026-12-16", [{ id: 1, date: lt("2026-12-16T09:00") }]);
+    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-14T09:00") }];
+    net.calendar = () => [lt("2026-12-14T00:00"), lt("2026-12-16T00:00")];
+    net.slots = (q) => [{ id: Number(q.get("date")), date: Number(q.get("date")) + 9 * 3600_000 }];
+    await run();
+    expect(net.messages).toHaveLength(1);
+    expect(net.messages[0].text).toContain("gruodžio 14 d.");
+    expect(net.messages[0].text).not.toContain("gruodžio 16 d.");
   });
 
   it("does not repeat the same visit on the next run", async () => {
@@ -250,19 +321,22 @@ describe("checking flow", () => {
     expect(net.messages).toHaveLength(2);
   });
 
-  it("Telegram failure: not marked notified, retried next run", async () => {
+  it("Telegram failure: not marked notified, frontier unchanged, retried next run", async () => {
     const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
     oneDay("2026-12-01", [{ id: 5, date: lt("2026-12-01T10:00") }]);
     net.telegramOk = false;
     expect((await run()).notificationsSent).toBe(0);
     expect(await row("SELECT COUNT(*) AS n FROM notified")).toEqual({ n: 0 });
-    expect(await row("SELECT last_status FROM watches WHERE id = ?", id)).toEqual({ last_status: "telegram_failed" });
+    expect(await row("SELECT last_status, frontier_at FROM watches WHERE id = ?", id)).toEqual({ last_status: "telegram_failed", frontier_at: null });
 
     net.telegramOk = true;
     net.reset();
     expect((await run({ now: NOW + 15 * 60_000 })).notificationsSent).toBe(1);
     expect(await row("SELECT appointment_id FROM notified WHERE watch_id = ?", id)).toEqual({ appointment_id: "5" });
-    expect(await row("SELECT last_status FROM watches WHERE id = ?", id)).toEqual({ last_status: "ok" });
+    expect(await row("SELECT last_status, frontier_at FROM watches WHERE id = ?", id)).toEqual({
+      last_status: "ok",
+      frontier_at: new Date(lt("2026-12-01T10:00")).toISOString(),
+    });
   });
 
   it("two watches with the same query share one IPR summary call", async () => {
@@ -285,7 +359,7 @@ describe("checking flow", () => {
     expect(net.summaryCalls[0]!.url.searchParams.get("specialistId")).toBe("9000000001");
     expect(net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams.get("practitionerId")).toBe("9000000001");
     expect(net.messages).toHaveLength(1);
-    expect(net.messages[0].text).toContain("Jonas Jonaitis");
+    expect(net.messages[0].text).toContain("Kauno klinikos · Jonas Jonaitis\n");
   });
 
   it("stops starting groups at the subrequest budget; deferred groups go first next run", async () => {
@@ -325,6 +399,22 @@ describe("checking flow", () => {
     await db.prepare("INSERT INTO settings (key, value) VALUES ('check_lock', ?)").bind(String(NOW - 60_000)).run();
     expect(await run()).toMatchObject({ skipped: "locked" });
     expect((await run({ now: NOW + 11 * 60_000 })).skipped).toBeUndefined();
+  });
+});
+
+describe("digest formatting", () => {
+  it("title-cases uppercase Lithuanian names", () => {
+    expect(titleCaseName("JONAS JONAITIS")).toBe("Jonas Jonaitis");
+    expect(titleCaseName("ĖGLĖ ČEPAITĖ-ŠIMKŪNIENĖ")).toBe("Ėglė Čepaitė-Šimkūnienė");
+    expect(titleCaseName("  ŪLA   ŽEMAITYTĖ ")).toBe("Ūla Žemaitytė");
+    expect(titleCaseName("Ona Onaitė")).toBe("Ona Onaitė");
+  });
+
+  it("formats Lithuanian dates and short organization names", () => {
+    expect(lithuanianDay(Date.parse("2027-01-22T10:00:00+02:00"))).toBe("2027 m. sausio 22 d., penktadienis");
+    expect(lithuanianDay(Date.parse("2027-03-15T23:30:00+02:00"))).toBe("2026 m. gruodžio 15 d., antradienis");
+    expect(shortOrganization("VšĮ Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos")).toBe("Kauno klinikos");
+    expect(shortOrganization("UAB „Medicina practica“")).toBe("Medicina practica");
   });
 });
 

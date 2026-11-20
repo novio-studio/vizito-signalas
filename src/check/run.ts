@@ -2,14 +2,16 @@ import { BudgetExceededError, SubrequestBudget } from "../budget";
 import type { Env } from "../env";
 import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
 import { isChildrenService, summaryQuery, type WatchCriteria } from "./criteria";
+import { digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { sendTelegram, TelegramError } from "./telegram";
-import { DAY_MS, vilniusDate, vilniusEndOfDay, vilniusTime } from "./time";
+import { DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
 
 /** Outgoing requests per invocation. The Workers free plan allows ~50. */
 export const SUBREQUEST_BUDGET = 40;
 /** A query group is started only if this many requests remain (summary + calendar + 2 days). */
 export const GROUP_START_COST = 4;
-export const MAX_NOTIFICATIONS_PER_WATCH = 5;
+/** Slots per digest message; one digest per watch per run. */
+export const MAX_SLOTS_PER_DIGEST = 5;
 export const CALENDAR_WINDOW_DAYS = 31;
 export const DAYS_WITH_SLOTS = 2;
 export const BACKOFF_MS = 30 * 60 * 1000;
@@ -40,6 +42,8 @@ interface WatchRow {
   criteria: WatchCriteria;
   query_key: string;
   until_date: string | null;
+  /** Epoch ms of watches.frontier_at (stored as ISO), or null. */
+  frontier: number | null;
 }
 
 interface RunRow {
@@ -157,8 +161,8 @@ async function releaseLock(db: D1Database, now: number): Promise<void> {
 
 async function loadGroups(db: D1Database): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
   const watchRows = await db
-    .prepare(`SELECT id, chat_id, criteria_json, query_key, until_date FROM watches WHERE status = 'active' ORDER BY id`)
-    .all<{ id: number; chat_id: number; criteria_json: string; query_key: string; until_date: string | null }>();
+    .prepare(`SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at FROM watches WHERE status = 'active' ORDER BY id`)
+    .all<{ id: number; chat_id: number; criteria_json: string; query_key: string; until_date: string | null; frontier_at: string | null }>();
   const runRows = await db
     .prepare(`SELECT query_key, last_run_at, consecutive_failures, alert_sent, backoff_until FROM search_runs`)
     .all<RunRow>();
@@ -172,7 +176,15 @@ async function loadGroups(db: D1Database): Promise<{ key: string; watches: Watch
       continue;
     }
     const list = byKey.get(row.query_key) ?? [];
-    list.push({ id: row.id, chat_id: row.chat_id, criteria, query_key: row.query_key, until_date: row.until_date });
+    const frontier = row.frontier_at === null ? null : Date.parse(row.frontier_at);
+    list.push({
+      id: row.id,
+      chat_id: row.chat_id,
+      criteria,
+      query_key: row.query_key,
+      until_date: row.until_date,
+      frontier: frontier !== null && Number.isFinite(frontier) ? frontier : null,
+    });
     byKey.set(row.query_key, list);
   }
   return [...byKey.entries()]
@@ -240,7 +252,8 @@ async function searchGroup(client: IprClient, watches: WatchRow[], now: number):
 
 function matches(watch: WatchRow, found: FoundSlot): boolean {
   if (isChildrenService(found.group.healthcareServiceName) && watch.criteria.includeChildren !== true) return false;
-  if (watch.until_date !== null && vilniusDate(found.slot.date) > watch.until_date) return false;
+  if (watch.until_date !== null && found.slot.date > vilniusEndOfDay(watch.until_date)) return false;
+  if (watch.frontier !== null && found.slot.date >= watch.frontier) return false;
   if (watch.criteria.specialistId != null && found.practitionerId !== String(watch.criteria.specialistId)) return false;
   return true;
 }
@@ -252,16 +265,31 @@ export function appointmentUrl(found: FoundSlot): string {
   return url.href;
 }
 
-export function notificationText(found: FoundSlot): string {
-  return [
-    "Atsirado laisvas laikas",
-    `${vilniusDate(found.slot.date)} ${vilniusTime(found.slot.date)}`,
-    found.slot.specialist?.fullName,
-    found.group.healthcareServiceName,
-    found.group.organizationName,
-  ]
-    .filter((line): line is string => typeof line === "string" && line.trim() !== "")
-    .join("\n");
+function doctorName(found: FoundSlot): string | null {
+  const name = found.slot.specialist?.fullName;
+  return typeof name === "string" && name.trim() !== "" ? titleCaseName(name) : null;
+}
+
+/** Watch label for the digest header: explicit label, else the specialist, else the single service name. */
+function watchLabel(watch: WatchRow, slots: FoundSlot[]): string {
+  if (watch.criteria.label) return watch.criteria.label;
+  if (watch.criteria.specialistId != null) {
+    const name = slots.map(doctorName).find((n) => n !== null);
+    if (name) return name;
+  }
+  const services = new Set(slots.map((s) => s.group.healthcareServiceName));
+  return services.size === 1 ? [...services][0]! : "";
+}
+
+function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof digestMessage> {
+  const items: DigestSlot[] = slots.map((found) => ({
+    date: found.slot.date,
+    doctor: doctorName(found),
+    service: found.group.healthcareServiceName,
+    organization: found.group.organizationName ?? null,
+    url: appointmentUrl(found),
+  }));
+  return digestMessage(items, watchLabel(watch, slots));
 }
 
 async function notifyWatch(
@@ -284,27 +312,30 @@ async function notifyWatch(
   const fresh = [...candidates.entries()]
     .filter(([id]) => !seen.has(id))
     .sort(([, a], [, b]) => a.slot.date - b.slot.date)
-    .slice(0, MAX_NOTIFICATIONS_PER_WATCH);
+    .slice(0, MAX_SLOTS_PER_DIGEST);
+  if (fresh.length === 0) return { sent: 0, error: null, budgetExhausted: false };
 
-  let sent = 0;
-  for (const [id, found] of fresh) {
-    try {
-      await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, watch.chat_id, notificationText(found), {
-        text: "Atidaryti IPR",
-        url: appointmentUrl(found),
-      });
-    } catch (error) {
-      if (error instanceof BudgetExceededError) return { sent, error: null, budgetExhausted: true };
-      if (error instanceof TelegramError) return { sent, error: error.message, budgetExhausted: false };
-      throw error;
-    }
-    await db
-      .prepare(`INSERT OR IGNORE INTO notified (watch_id, appointment_id, notified_at) VALUES (?1, ?2, ?3)`)
-      .bind(watch.id, id, now)
-      .run();
-    sent++;
+  const { text, buttons } = digestFor(
+    watch,
+    fresh.map(([, found]) => found),
+  );
+  try {
+    await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, watch.chat_id, text, buttons);
+  } catch (error) {
+    if (error instanceof BudgetExceededError) return { sent: 0, error: null, budgetExhausted: true };
+    if (error instanceof TelegramError) return { sent: 0, error: error.message, budgetExhausted: false };
+    throw error;
   }
-  return { sent, error: null, budgetExhausted: false };
+
+  // Only after Telegram answered ok: remember the slots and move the frontier to the latest one shown.
+  const frontier = new Date(fresh[fresh.length - 1]![1].slot.date).toISOString();
+  await db.batch([
+    ...fresh.map(([id]) =>
+      db.prepare(`INSERT OR IGNORE INTO notified (watch_id, appointment_id, notified_at) VALUES (?1, ?2, ?3)`).bind(watch.id, id, now),
+    ),
+    db.prepare(`UPDATE watches SET frontier_at = ?1 WHERE id = ?2`).bind(frontier, watch.id),
+  ]);
+  return { sent: 1, error: null, budgetExhausted: false };
 }
 
 async function updateWatch(db: D1Database, id: number, now: number, status: "ok" | CheckErrorType, error: string | null): Promise<void> {
@@ -340,7 +371,8 @@ async function recordIprFailure(
   let alertSent = run?.alert_sent ?? 0;
 
   if (failures >= ALERT_AFTER_FAILURES && !alertSent && env.ADMIN_CHAT_ID) {
-    const text = `Vizito signalas: IPR paieška nepavyksta ${failures} kartus iš eilės.\nquery_key: ${key}\nKlaida: ${type}: ${error.message}`;
+    const detail = error.message.replace(/\bIPR\b/g, "portalas");
+    const text = `Vizito signalas: vizitų paieška nepavyksta ${failures} kartus iš eilės.\nquery_key: ${key}\nKlaida: ${error.type}: ${detail}`;
     try {
       await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, env.ADMIN_CHAT_ID, text);
       alertSent = 1;

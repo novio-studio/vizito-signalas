@@ -1,0 +1,85 @@
+import type { InlineButton } from "./telegram";
+import { vilniusDate, vilniusTime } from "./time";
+
+/** One slot as shown in a digest message. */
+export interface DigestSlot {
+  date: number;
+  doctor: string | null;
+  service: string;
+  organization: string | null;
+  url: string;
+}
+
+const lithuanianDate = new Intl.DateTimeFormat("lt-LT", {
+  timeZone: "Europe/Vilnius",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  weekday: "long",
+});
+
+/** "2027 m. sausio 22 d., penktadienis" (Europe/Vilnius). */
+export function lithuanianDay(ms: number): string {
+  return lithuanianDate.format(ms);
+}
+
+/** "JONAS JONAITIS-ŠIMKUTĖ" → "Jonas Jonaitis-Šimkutė". */
+export function titleCaseName(name: string): string {
+  return name
+    .trim()
+    .toLocaleLowerCase("lt")
+    .split(/(\s+|-)/)
+    .map((part) => (part.length ? part.charAt(0).toLocaleUpperCase("lt") + part.slice(1) : part))
+    .join("")
+    .replace(/\s+/g, " ");
+}
+
+const LEGAL_FORM = /^(VšĮ|VŠĮ|UAB|AB|BĮ|VĮ)\s+/u;
+const KNOWN_SHORT = [/Kauno klinikos/iu, /Santaros klinikos/iu];
+
+/** Drops legal form and quotes; long university-hospital names collapse to their common short name. */
+export function shortOrganization(name: string): string {
+  const cleaned = name.replace(/[„“”"]/g, "").trim().replace(LEGAL_FORM, "").trim();
+  for (const re of KNOWN_SHORT) {
+    const m = cleaned.match(re);
+    if (m) return m[0];
+  }
+  return cleaned;
+}
+
+function surname(doctor: string | null): string {
+  if (!doctor) return "";
+  const parts = doctor.split(" ");
+  return parts[parts.length - 1]!;
+}
+
+/** Digest text + one button per slot. `slots` must be sorted by time. */
+export function digestMessage(slots: DigestSlot[], label: string): { text: string; buttons: InlineButton[] } {
+  const orgs = [...new Set(slots.map((s) => s.organization).filter((o): o is string => !!o).map(shortOrganization))];
+  const header = [orgs.join(", "), label].filter((s) => s !== "").join(" · ");
+
+  const lines: string[] = [];
+  let currentDay = "";
+  for (const s of slots) {
+    const day = vilniusDate(s.date);
+    if (day !== currentDay) {
+      if (currentDay) lines.push("");
+      lines.push(`📅 ${lithuanianDay(s.date)}`);
+      currentDay = day;
+    }
+    lines.push(s.doctor ? `${vilniusTime(s.date)} – ${s.doctor}` : vilniusTime(s.date));
+    lines.push(`         ${s.service}`);
+  }
+  const body = lines.join("\n");
+
+  const text = ["🔔 Atsirado laisvų laikų", header].filter((s) => s !== "").join("\n") + "\n\n" + body + "\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).";
+
+  const timeCount = new Map<string, number>();
+  for (const s of slots) timeCount.set(vilniusTime(s.date), (timeCount.get(vilniusTime(s.date)) ?? 0) + 1);
+  const buttons = slots.map((s) => {
+    const time = vilniusTime(s.date);
+    const extra = (timeCount.get(time) ?? 0) > 1 && s.doctor ? " " + surname(s.doctor) : "";
+    return { text: `Registruotis ${time}${extra}`, url: s.url };
+  });
+  return { text, buttons };
+}

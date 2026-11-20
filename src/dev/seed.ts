@@ -8,17 +8,17 @@ const KAUNO_KLINIKOS = 1000097423;
 export const SEED_WATCHES: { label: string; criteria: WatchCriteria; untilDate: string | null }[] = [
   {
     label: "Jonas Jonaitis, Kauno klinikos, any date",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, specialistId: 9000000001, paymentType: 0, referralNeedType: 0 },
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, specialistId: 9000000001, paymentType: 0, referralNeedType: 0, label: "Jonas Jonaitis" },
     untilDate: null,
   },
   {
     label: "Vilnius cardiologist, adults, until 2027-03-31",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0 },
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas" },
     untilDate: "2027-03-15",
   },
   {
     label: "Vilnius cardiologist, adults, any date",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0 },
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas" },
     untilDate: null,
   },
 ];
