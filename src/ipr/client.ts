@@ -1,4 +1,6 @@
-const IPR_ORIGIN = "https://ipr.esveikata.lt";
+import { BudgetExceededError } from "../budget";
+
+export const IPR_ORIGIN = "https://ipr.esveikata.lt";
 const USER_AGENT = "VizitoSignalas/0.1 (+https://github.com/novio-studio/vizito-signalas)";
 const TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 50;
@@ -30,6 +32,10 @@ export interface SummaryQuery {
 
 export interface SummaryGroup {
   organizationId: number | string;
+  organizationName?: string;
+  practitionerId?: number | string | null;
+  fundType?: { type?: string } | null;
+  referralNeed?: { type?: string } | null;
   healthcareServiceId: number | string;
   healthcareServiceName: string;
   appointmentMethodId: number | string;
@@ -92,6 +98,7 @@ export class IprClient {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (error) {
+      if (error instanceof BudgetExceededError) throw error;
       const name = (error as { name?: string } | null)?.name;
       if (name === "TimeoutError" || name === "AbortError") {
         throw new IprError("timeout", `IPR did not respond within ${TIMEOUT_MS / 1000} s`);

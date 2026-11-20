@@ -1,12 +1,24 @@
+import { runChecks } from "./check/run";
+import { seed } from "./dev/seed";
+import type { Env } from "./env";
 import { runProbe } from "./ipr/probe";
 
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/probe") {
       const result = await runProbe();
       return Response.json(result, { status: "error" in result ? 502 : 200 });
     }
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/seed") {
+      const adminChatId = Number(env.ADMIN_CHAT_ID);
+      if (!Number.isSafeInteger(adminChatId)) return Response.json({ error: "ADMIN_CHAT_ID is not set" }, { status: 500 });
+      return Response.json(await seed(env.DB, adminChatId));
+    }
     return new Response("Not found", { status: 404 });
   },
-} satisfies ExportedHandler;
+
+  async scheduled(_controller, env, ctx): Promise<void> {
+    ctx.waitUntil(runChecks(env).then(() => undefined));
+  },
+} satisfies ExportedHandler<Env>;

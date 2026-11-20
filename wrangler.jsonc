@@ -3,5 +3,13 @@
   "name": "vizito-signalas",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-20",
-  "workers_dev": true
+  "workers_dev": true,
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "vizito-signalas",
+      "migrations_dir": "migrations"
+    }
+  ]
 }

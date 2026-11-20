@@ -1,0 +1,363 @@
+import { BudgetExceededError, SubrequestBudget } from "../budget";
+import type { Env } from "../env";
+import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
+import { isChildrenService, summaryQuery, type WatchCriteria } from "./criteria";
+import { sendTelegram, TelegramError } from "./telegram";
+import { DAY_MS, vilniusDate, vilniusEndOfDay, vilniusTime } from "./time";
+
+/** Outgoing requests per invocation. The Workers free plan allows ~50. */
+export const SUBREQUEST_BUDGET = 40;
+/** A query group is started only if this many requests remain (summary + calendar + 2 days). */
+export const GROUP_START_COST = 4;
+export const MAX_NOTIFICATIONS_PER_WATCH = 5;
+export const CALENDAR_WINDOW_DAYS = 31;
+export const DAYS_WITH_SLOTS = 2;
+export const BACKOFF_MS = 30 * 60 * 1000;
+export const ALERT_AFTER_FAILURES = 4;
+const LOCK_TTL_MS = 10 * 60 * 1000;
+
+export type CheckErrorType = "ipr_network" | "ipr_timeout" | "ipr_http" | "ipr_bad_shape" | "telegram_failed";
+
+export interface RunOptions {
+  fetch?: typeof fetch;
+  now?: number;
+  budget?: number;
+  log?: (line: string) => void;
+}
+
+export interface RunReport {
+  skipped?: "paused" | "locked";
+  groupsChecked: number;
+  groupsDeferred: number;
+  subrequests: number;
+  notificationsSent: number;
+  durationMs: number;
+}
+
+interface WatchRow {
+  id: number;
+  chat_id: number;
+  criteria: WatchCriteria;
+  query_key: string;
+  until_date: string | null;
+}
+
+interface RunRow {
+  query_key: string;
+  last_run_at: number | null;
+  consecutive_failures: number;
+  alert_sent: number;
+  backoff_until: number | null;
+}
+
+interface FoundSlot {
+  slot: AppointmentSlot;
+  group: SummaryGroup;
+  practitionerId: string | null;
+}
+
+export async function runChecks(env: Env, options: RunOptions = {}): Promise<RunReport> {
+  const started = Date.now();
+  const now = options.now ?? started;
+  const budget = new SubrequestBudget(options.budget ?? SUBREQUEST_BUDGET, options.fetch ?? ((i, init) => fetch(i, init)));
+  const log = options.log ?? ((line) => console.log(line));
+  const report: RunReport = { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 };
+  const finish = () => {
+    report.subrequests = budget.used;
+    report.durationMs = Date.now() - started;
+    log(JSON.stringify({ event: "check_run", ...report }));
+    return report;
+  };
+
+  const db = env.DB;
+  const paused = await db.prepare(`SELECT value FROM settings WHERE key = 'checks_paused'`).first<{ value: string }>();
+  if (paused?.value === "1") {
+    report.skipped = "paused";
+    return finish();
+  }
+  if (!(await acquireLock(db, now))) {
+    report.skipped = "locked";
+    return finish();
+  }
+
+  try {
+    const groups = await loadGroups(db);
+    const client = new IprClient({ fetch: budget.fetch });
+    let stopped = false;
+
+    for (const { key, watches, run } of groups) {
+      if (stopped) {
+        report.groupsDeferred++;
+        continue;
+      }
+      if (run?.backoff_until != null && run.backoff_until > now) {
+        report.groupsDeferred++;
+        continue;
+      }
+      if (budget.remaining < GROUP_START_COST) {
+        stopped = true;
+        report.groupsDeferred++;
+        continue;
+      }
+
+      let found: { slots: FoundSlot[]; earliest: number | null };
+      try {
+        found = await searchGroup(client, watches, now);
+      } catch (error) {
+        if (error instanceof BudgetExceededError) {
+          // Leave last_run_at untouched so this group goes first next run.
+          stopped = true;
+          report.groupsDeferred++;
+          continue;
+        }
+        if (!(error instanceof IprError)) throw error;
+        report.groupsChecked++;
+        await recordIprFailure(db, env, budget, key, watches, run, error, now);
+        continue;
+      }
+
+      report.groupsChecked++;
+      await db
+        .prepare(
+          `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until)
+           VALUES (?1, ?2, 'ok', NULL, ?3, 0, 0, NULL)
+           ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = 'ok', last_error = NULL,
+             earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = 0, backoff_until = NULL`,
+        )
+        .bind(key, now, found.earliest)
+        .run();
+
+      for (const watch of watches) {
+        const outcome = await notifyWatch(db, env, budget, watch, found.slots, now);
+        report.notificationsSent += outcome.sent;
+        await updateWatch(db, watch.id, now, outcome.error ? "telegram_failed" : "ok", outcome.error);
+        if (outcome.budgetExhausted) stopped = true;
+      }
+    }
+  } finally {
+    await releaseLock(db, now);
+  }
+  return finish();
+}
+
+async function acquireLock(db: D1Database, now: number): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `INSERT INTO settings (key, value) VALUES ('check_lock', ?1)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(settings.value AS INTEGER) < ?2`,
+    )
+    .bind(String(now), now - LOCK_TTL_MS)
+    .run();
+  return result.meta.changes > 0;
+}
+
+async function releaseLock(db: D1Database, now: number): Promise<void> {
+  await db.prepare(`DELETE FROM settings WHERE key = 'check_lock' AND value = ?1`).bind(String(now)).run();
+}
+
+async function loadGroups(db: D1Database): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
+  const watchRows = await db
+    .prepare(`SELECT id, chat_id, criteria_json, query_key, until_date FROM watches WHERE status = 'active' ORDER BY id`)
+    .all<{ id: number; chat_id: number; criteria_json: string; query_key: string; until_date: string | null }>();
+  const runRows = await db
+    .prepare(`SELECT query_key, last_run_at, consecutive_failures, alert_sent, backoff_until FROM search_runs`)
+    .all<RunRow>();
+  const runs = new Map(runRows.results.map((r) => [r.query_key, r]));
+  const byKey = new Map<string, WatchRow[]>();
+  for (const row of watchRows.results) {
+    let criteria: WatchCriteria;
+    try {
+      criteria = JSON.parse(row.criteria_json) as WatchCriteria;
+    } catch {
+      continue;
+    }
+    const list = byKey.get(row.query_key) ?? [];
+    list.push({ id: row.id, chat_id: row.chat_id, criteria, query_key: row.query_key, until_date: row.until_date });
+    byKey.set(row.query_key, list);
+  }
+  return [...byKey.entries()]
+    .map(([key, watches]) => ({ key, watches, run: runs.get(key) ?? null }))
+    .sort((a, b) => (a.run?.last_run_at ?? -1) - (b.run?.last_run_at ?? -1));
+}
+
+const PAYMENT_TYPES: Record<string, number> = { N: 1, M: 2 };
+const REFERRAL_TYPES: Record<string, number> = { T: 1, N: 2 };
+
+function toId(value: unknown): string | null {
+  return (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value !== "") ? String(value) : null;
+}
+
+/** One summary call, then calendar + first days only for summary groups that can still match. */
+async function searchGroup(client: IprClient, watches: WatchRow[], now: number): Promise<{ slots: FoundSlot[]; earliest: number | null }> {
+  const criteria = watches[0]!.criteria;
+  const { body: summary } = await client.searchSummary(summaryQuery(criteria));
+
+  const wantChildren = watches.some((w) => w.criteria.includeChildren === true);
+  const furthestUntil = watches.some((w) => w.until_date === null)
+    ? null
+    : watches.map((w) => w.until_date!).reduce((a, b) => (a > b ? a : b));
+
+  const relevant = summary
+    .filter((g) => criteria.organizationId == null || Number(g.organizationId) === criteria.organizationId)
+    .filter((g) => wantChildren || !isChildrenService(g.healthcareServiceName))
+    .sort((a, b) => a.earliestTime - b.earliestTime);
+  const earliest = relevant.length ? relevant[0]!.earliestTime : null;
+
+  const slots: FoundSlot[] = [];
+  for (const group of relevant) {
+    if (furthestUntil !== null && vilniusDate(group.earliestTime) > furthestUntil) continue;
+    const leftBound = group.earliestTime;
+    const windowEnd = leftBound + CALENDAR_WINDOW_DAYS * DAY_MS - 1;
+    const rightBound = furthestUntil === null ? windowEnd : Math.min(windowEnd, vilniusEndOfDay(furthestUntil));
+    const practitionerId = criteria.specialistId != null ? String(criteria.specialistId) : toId(group.practitionerId);
+    const query: CalendarQuery = {
+      organizationId: Number(group.organizationId),
+      healthCareServiceId: group.healthcareServiceId,
+      appointmentMethodId: group.appointmentMethodId,
+      paymentType: PAYMENT_TYPES[group.fundType?.type ?? ""] ?? 0,
+      referralNeedType: REFERRAL_TYPES[group.referralNeed?.type ?? ""] ?? 0,
+      leftBound,
+      rightBound,
+    };
+    if (practitionerId !== null) query.practitionerId = Number(practitionerId);
+
+    const lastDate = vilniusDate(rightBound);
+    const { body: dates } = await client.calendarDates(query);
+    const days = [...new Set(dates.map((d) => d.appointmentDate))]
+      .filter((d) => vilniusDate(d) <= lastDate)
+      .sort((a, b) => a - b)
+      .slice(0, DAYS_WITH_SLOTS);
+    for (const date of days) {
+      const { body } = await client.daySlots({ ...query, date });
+      for (const slot of body) {
+        if (slot.date < now || slot.date > rightBound) continue;
+        slots.push({ slot, group, practitionerId: toId(slot.specialist?.id) ?? practitionerId });
+      }
+    }
+  }
+  return { slots, earliest };
+}
+
+function matches(watch: WatchRow, found: FoundSlot): boolean {
+  if (isChildrenService(found.group.healthcareServiceName) && watch.criteria.includeChildren !== true) return false;
+  if (watch.until_date !== null && vilniusDate(found.slot.date) > watch.until_date) return false;
+  if (watch.criteria.specialistId != null && found.practitionerId !== String(watch.criteria.specialistId)) return false;
+  return true;
+}
+
+export function appointmentUrl(found: FoundSlot): string {
+  const url = new URL("/appointment/" + encodeURIComponent(String(found.slot.id)), IPR_ORIGIN);
+  url.searchParams.set("healthCareService", String(found.group.healthcareServiceId));
+  if (found.practitionerId !== null) url.searchParams.set("practitionerId", found.practitionerId);
+  return url.href;
+}
+
+export function notificationText(found: FoundSlot): string {
+  return [
+    "Atsirado laisvas laikas",
+    `${vilniusDate(found.slot.date)} ${vilniusTime(found.slot.date)}`,
+    found.slot.specialist?.fullName,
+    found.group.healthcareServiceName,
+    found.group.organizationName,
+  ]
+    .filter((line): line is string => typeof line === "string" && line.trim() !== "")
+    .join("\n");
+}
+
+async function notifyWatch(
+  db: D1Database,
+  env: Env,
+  budget: SubrequestBudget,
+  watch: WatchRow,
+  slots: FoundSlot[],
+  now: number,
+): Promise<{ sent: number; error: string | null; budgetExhausted: boolean }> {
+  const candidates = new Map<string, FoundSlot>();
+  for (const found of slots) {
+    const id = String(found.slot.id);
+    if (!candidates.has(id) && matches(watch, found)) candidates.set(id, found);
+  }
+  if (candidates.size === 0) return { sent: 0, error: null, budgetExhausted: false };
+
+  const already = await db.prepare(`SELECT appointment_id FROM notified WHERE watch_id = ?1`).bind(watch.id).all<{ appointment_id: string }>();
+  const seen = new Set(already.results.map((r) => r.appointment_id));
+  const fresh = [...candidates.entries()]
+    .filter(([id]) => !seen.has(id))
+    .sort(([, a], [, b]) => a.slot.date - b.slot.date)
+    .slice(0, MAX_NOTIFICATIONS_PER_WATCH);
+
+  let sent = 0;
+  for (const [id, found] of fresh) {
+    try {
+      await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, watch.chat_id, notificationText(found), {
+        text: "Atidaryti IPR",
+        url: appointmentUrl(found),
+      });
+    } catch (error) {
+      if (error instanceof BudgetExceededError) return { sent, error: null, budgetExhausted: true };
+      if (error instanceof TelegramError) return { sent, error: error.message, budgetExhausted: false };
+      throw error;
+    }
+    await db
+      .prepare(`INSERT OR IGNORE INTO notified (watch_id, appointment_id, notified_at) VALUES (?1, ?2, ?3)`)
+      .bind(watch.id, id, now)
+      .run();
+    sent++;
+  }
+  return { sent, error: null, budgetExhausted: false };
+}
+
+async function updateWatch(db: D1Database, id: number, now: number, status: "ok" | CheckErrorType, error: string | null): Promise<void> {
+  await db.prepare(`UPDATE watches SET last_checked_at = ?1, last_status = ?2, last_error = ?3 WHERE id = ?4`).bind(now, status, error, id).run();
+}
+
+function iprErrorType(error: IprError): CheckErrorType {
+  switch (error.type) {
+    case "network":
+      return "ipr_network";
+    case "timeout":
+      return "ipr_timeout";
+    case "http_status":
+      return "ipr_http";
+    case "bad_shape":
+      return "ipr_bad_shape";
+  }
+}
+
+async function recordIprFailure(
+  db: D1Database,
+  env: Env,
+  budget: SubrequestBudget,
+  key: string,
+  watches: WatchRow[],
+  run: RunRow | null,
+  error: IprError,
+  now: number,
+): Promise<void> {
+  const type = iprErrorType(error);
+  const failures = (run?.consecutive_failures ?? 0) + 1;
+  const backoffUntil = error.httpStatus === 429 || error.httpStatus === 503 ? now + BACKOFF_MS : null;
+  let alertSent = run?.alert_sent ?? 0;
+
+  if (failures >= ALERT_AFTER_FAILURES && !alertSent && env.ADMIN_CHAT_ID) {
+    const text = `Vizito signalas: IPR paieška nepavyksta ${failures} kartus iš eilės.\nquery_key: ${key}\nKlaida: ${type}: ${error.message}`;
+    try {
+      await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, env.ADMIN_CHAT_ID, text);
+      alertSent = 1;
+    } catch {
+      // Retried on the next failing run.
+    }
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until)
+       VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7)
+       ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = excluded.last_status,
+         last_error = excluded.last_error, consecutive_failures = excluded.consecutive_failures,
+         alert_sent = excluded.alert_sent, backoff_until = excluded.backoff_until`,
+    )
+    .bind(key, now, type, error.message, failures, alertSent, backoffUntil)
+    .run();
+  for (const watch of watches) await updateWatch(db, watch.id, now, type, error.message);
+}
