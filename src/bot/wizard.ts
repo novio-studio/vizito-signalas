@@ -15,7 +15,7 @@ import {
 } from "../ipr/reference";
 import { getSpecialists, searchSpecialists } from "../ipr/specialists";
 import { inlineKeyboard, type BotApi, type InlineKeyboardButton, type ReplyMarkup } from "./api";
-import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU } from "./texts";
+import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU, watchLabel } from "./texts";
 
 /** A wizard older than this must be started again. */
 export const WIZARD_TTL_MS = 60 * 60 * 1000;
@@ -138,6 +138,8 @@ interface WizardData {
   doctorName?: string;
   /** Last search results as [callback value, button text]; undefined = nothing searched yet. */
   found?: [string, string][];
+  /** Page of `found` shown, SEARCH_RESULTS per page. */
+  foundPage?: number;
   /** One-line notice shown above the buttons (e.g. a date that could not be read). */
   notice?: string;
 }
@@ -165,6 +167,8 @@ export const LOADING_SAVE = "⏳ Išsaugau…";
 export const DOCTOR_NOT_FOUND = "Tokio gydytojo šioje įstaigoje neradau. Patikrinkite, ar gerai parašyta, arba parašykite tik pavardės pradžią.";
 export const DOCTORS_UNAVAILABLE = "Dabar nepavyko gauti šios įstaigos gydytojų sąrašo. Pabandykite dar kartą po kelių minučių.";
 export const DOCTOR_NO_SLOTS = "Šiuo metu pas šį gydytoją laisvų laikų nėra – pranešiu, kai atsiras.";
+/** Added to every search prompt: a new message is a new search, at any time. */
+const TYPE_AGAIN = "\nNeradote? Galite bet kada parašyti iš naujo.";
 const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>gruodžio 15</i>.";
 
 // ---------- state ----------
@@ -353,8 +357,27 @@ function untilText(data: WizardData): string {
 function render(step: Step, data: WizardData): { text: string; markup: ReplyMarkup } {
   const rows: InlineKeyboardButton[][] = [];
   let body = "";
-  const foundRows = () => (data.found ?? []).map(([value, text]) => [btn(text, value)]);
-  const foundNote = () => (data.found === undefined ? "" : data.found.length === 0 ? `\n\n${NOTHING_FOUND}` : "\n\nRadau – pasirinkite:");
+  const found = data.found ?? [];
+  const foundPages = Math.max(1, Math.ceil(found.length / SEARCH_RESULTS));
+  const foundPage = Math.min(Math.max(data.foundPage ?? 0, 0), foundPages - 1);
+  /** The current page of results, the pager and "🔄 Ieškoti kitaip" (whenever something was searched). */
+  const foundRows = () => {
+    if (data.found === undefined) return [];
+    const out = found.slice(foundPage * SEARCH_RESULTS, (foundPage + 1) * SEARCH_RESULTS).map(([value, text]) => [btn(text, value)]);
+    const pager: InlineKeyboardButton[] = [];
+    if (foundPage > 0) pager.push(btn("◀️ Ankstesni", `w:fp:${foundPage - 1}`));
+    if (foundPage < foundPages - 1) pager.push(btn("Kiti ▶️", `w:fp:${foundPage + 1}`));
+    if (pager.length) out.push(pager);
+    out.push([btn("🔄 Ieškoti kitaip", "w:again")]);
+    return out;
+  };
+  const foundNote = (none = NOTHING_FOUND) => {
+    if (data.found === undefined) return "";
+    if (found.length === 0) return `\n\n${none}`;
+    if (found.length <= SEARCH_RESULTS) return "\n\nRadau – pasirinkite:";
+    const from = foundPage * SEARCH_RESULTS + 1;
+    return `\n\nRadau ${found.length}, rodau ${from}–${Math.min(from + SEARCH_RESULTS - 1, found.length)}. Jei nematote reikiamo, parašykite tiksliau.`;
+  };
 
   switch (step) {
     case "who":
@@ -370,7 +393,7 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
       break;
 
     case "specialty_search":
-      body = "Parašykite gydytojo specialybę ar jos dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>psichiatras</i> arba <i>alergologas</i>." + foundNote();
+      body = "Parašykite gydytojo specialybę ar jos dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>psichiatras</i> arba <i>alergologas</i>." + TYPE_AGAIN + foundNote();
       rows.push(...foundRows());
       break;
 
@@ -384,7 +407,7 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
     }
 
     case "municipality_search":
-      body = "Parašykite miesto ar rajono pavadinimą ar jo dalį.\nPavyzdžiui: <i>Utena</i> arba <i>Kauno r.</i>" + foundNote();
+      body = "Parašykite miesto ar rajono pavadinimą ar jo dalį.\nPavyzdžiui: <i>Utena</i> arba <i>Kauno r.</i>" + TYPE_AGAIN + foundNote();
       rows.push(...foundRows());
       break;
 
@@ -414,21 +437,20 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
     }
 
     case "institution_search":
-      body = `${placeLine(data)}\n\nParašykite įstaigos pavadinimą ar jo dalį.\nPavyzdžiui: <i>Santaros</i> arba <i>poliklinika</i>.` + foundNote();
+      body = `${placeLine(data)}\n\nParašykite įstaigos pavadinimą ar jo dalį.\nPavyzdžiui: <i>Santaros</i> arba <i>poliklinika</i>.` + TYPE_AGAIN + foundNote();
       rows.push(...foundRows());
       break;
 
     case "doctor_institution":
       body =
         `${escapeHtml(data.municipalityName ?? "")}\n\nParašykite gydymo įstaigos pavadinimą ar jo dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>Kauno klinikos</i> arba <i>poliklinika</i>.` +
+        TYPE_AGAIN +
         foundNote();
       rows.push(...foundRows());
       break;
 
     case "doctor":
-      body = `🏥 ${escapeHtml(shortOrganization(data.organizationName ?? ""))}\n\nParašykite gydytojo pavardę ar jos dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>Petraitis</i> arba <i>Petr</i>.`;
-      if (data.found?.length === 0) body += `\n\n${DOCTOR_NOT_FOUND}`;
-      else if (data.found) body += "\n\nRadau – pasirinkite:";
+      body = `🏥 ${escapeHtml(shortOrganization(data.organizationName ?? ""))}\n\nParašykite gydytojo pavardę ar jos dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>Petraitis</i> arba <i>Petr</i>.` + TYPE_AGAIN + foundNote(DOCTOR_NOT_FOUND);
       rows.push(...foundRows());
       break;
 
@@ -515,7 +537,7 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
     return true;
   }
   if (!TYPING_STEPS.includes(state.step)) return false;
-  const data = { ...state.data };
+  const data: WizardData = { ...state.data, foundPage: 0 };
   await w.api.typing(chatId);
   // Searches may call e.sveikata or scan a list: show "⏳ Ieškau…" at the bottom first, then the result in its place.
   if (state.step !== "until_date") await loading(w, chatId, state, state.step, LOADING_SEARCH, true);
@@ -534,7 +556,7 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
       const ordered = data.child
         ? [...matches.filter((p) => isChildrenProfession(p.text)), ...matches.filter((p) => !isChildrenProfession(p.text))]
         : matches.filter((p) => !isChildrenProfession(p.text));
-      data.found = ordered.slice(0, SEARCH_RESULTS).map((p) => [`w:sp:${p.code}`, p.text]);
+      data.found = ordered.map((p) => [`w:sp:${p.code}`, p.text]);
       break;
     }
     case "municipality_search": {
@@ -545,13 +567,13 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
         if (!(error instanceof IprError)) throw error;
         municipalities = POPULAR_MUNICIPALITIES.map((m) => ({ id: m.id, name: m.text }));
       }
-      data.found = searchByName(municipalities, text, (m) => m.name, SEARCH_RESULTS).map((m) => [`w:mu:${m.id}`, m.name]);
+      data.found = searchByName(municipalities, text, (m) => m.name).map((m) => [`w:mu:${m.id}`, m.name]);
       break;
     }
     case "doctor": {
       try {
         const doctors = await getSpecialists(w.db, w.fetch, data.organizationId!, w.now);
-        data.found = searchSpecialists(doctors, text, SEARCH_RESULTS).map((s) => [`w:dr:${s.id}`, s.name]);
+        data.found = searchSpecialists(doctors, text).map((s) => [`w:dr:${s.id}`, s.name]);
       } catch (error) {
         if (!(error instanceof IprError)) throw error;
         data.found = undefined;
@@ -571,7 +593,9 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
           if (!(error instanceof IprError)) throw error;
         }
       }
-      const matches = searchByName(institutions, text, (i) => `${i.name} ${i.address ?? ""}`, SEARCH_RESULTS);
+      const matches = searchByName(institutions, text, (i) => `${i.name} ${i.address ?? ""}`, Infinity, {
+        exact: (i) => [i.name, shortOrganization(i.name)],
+      });
       const texts = uniqueTexts(matches.map((i) => orgLabel(i.name, streetOf(i.address))));
       data.found = matches.map((i, k) => [prefix + i.id, texts[k]!]);
       break;
@@ -655,7 +679,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
     return w.api.edit(chatId, messageId, EXPIRED_TEXT);
   }
   await w.api.answer(queryId);
-  const d: WizardData = { ...state.data, found: undefined };
+  const d: WizardData = { ...state.data, found: undefined, foundPage: undefined };
   const go = (step: Step) => show(w, chatId, state, step, d);
   const [, action = "", arg = ""] = data.split(":");
 
@@ -679,6 +703,16 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       // Who changed: the institution list (children's services filter) must be rebuilt.
       d.orgs = undefined;
       return go("specialty");
+
+    case "fp":
+      if (!TYPING_STEPS.includes(state.step) || !state.data.found) return;
+      d.found = state.data.found;
+      d.foundPage = Number(arg) || 0;
+      return go(state.step);
+
+    case "again":
+      if (!TYPING_STEPS.includes(state.step)) return;
+      return go(state.step);
 
     case "sps":
       if (state.step !== "specialty") return;
@@ -863,8 +897,10 @@ export function criteriaFromWizard(d: WizardData): WatchCriteria {
 }
 
 async function finish(w: WizardCtx, chatId: number, messageId: number, d: WizardData): Promise<void> {
+  const criteria = criteriaFromWizard(d);
+  let watchId: number;
   try {
-    await createWatch(w.db, { chatId, criteria: criteriaFromWizard(d), untilDate: d.untilDate ?? null }, w.now);
+    watchId = await createWatch(w.db, { chatId, criteria, untilDate: d.untilDate ?? null }, w.now);
   } catch (error) {
     if (!(error instanceof WatchLimitError)) throw error;
     await clear(w.db, chatId);
@@ -874,7 +910,7 @@ async function finish(w: WizardCtx, chatId: number, messageId: number, d: Wizard
   await clear(w.db, chatId);
 
   const earliest = d.byDoctor ? await doctorEarliest(w, d) : earliestFor(d);
-  const lines = ["✅ <b>Stebiu!</b>"];
+  const lines = ["✅ <b>Stebiu!</b>", escapeHtml(watchLabel({ id: watchId, criteria_json: JSON.stringify(criteria) }))];
   if (earliest === null && d.byDoctor) {
     lines.push(DOCTOR_NO_SLOTS);
     await w.api.edit(chatId, messageId, lines.join("\n"));

@@ -138,24 +138,37 @@ export function normalize(text: string): string {
 
 const WORD_SPLIT = /[\s,.„"“”()-]+/;
 
+export interface SearchOptions<T> {
+  /** Drop the last two letters of typed words of 5+ letters, so Lithuanian endings do not matter. Default true. */
+  trimEndings?: boolean;
+  /** Names an exact match is checked against (default: the searched text itself). */
+  exact?: (item: T) => string[];
+}
+
 /**
  * Items where every typed word starts some word of the name (case- and diacritic-insensitive), so
  * "urologas" finds "Urologas" but not "Neurologas". Typed words of 5+ letters lose their last two
- * letters so Lithuanian endings do not matter ("Utena" finds "Utenos"). Names starting with the
- * first typed word come first, then shorter names.
+ * letters so Lithuanian endings do not matter ("Utena" finds "Utenos"), unless trimEndings is false.
+ * Ranking: exact match first, then names where a word starts with the whole query as typed, then the
+ * other matches; ties by shorter name, then alphabetically.
  */
-export function searchByName<T>(items: T[], query: string, name: (item: T) => string, limit = Infinity): T[] {
-  const words = normalize(query)
-    .split(WORD_SPLIT)
-    .filter((w) => w.length > 0)
-    .map((w) => (w.length >= 5 ? w.slice(0, -2) : w));
-  if (words.length === 0) return [];
-  const scored: { item: T; score: number }[] = [];
+export function searchByName<T>(items: T[], query: string, name: (item: T) => string, limit = Infinity, options: SearchOptions<T> = {}): T[] {
+  const typed = normalize(query).split(WORD_SPLIT).filter((w) => w.length > 0);
+  if (typed.length === 0) return [];
+  const words = options.trimEndings === false ? typed : typed.map((w) => (w.length >= 5 ? w.slice(0, -2) : w));
+  const phrase = " " + typed.join(" ");
+  const scored: { item: T; tier: number; key: string }[] = [];
   for (const item of items) {
     const n = normalize(name(item));
-    const parts = n.split(WORD_SPLIT);
+    const parts = n.split(WORD_SPLIT).filter((p) => p.length > 0);
     if (!words.every((w) => parts.some((p) => p.startsWith(w)))) continue;
-    scored.push({ item, score: (n.startsWith(words[0]!) ? 0 : 1) * 1000 + n.length });
+    const joined = parts.join(" ");
+    const exactNames = options.exact ? options.exact(item).map((e) => normalize(e).split(WORD_SPLIT).filter((p) => p.length > 0).join(" ")) : [joined];
+    const tier = exactNames.includes(typed.join(" ")) ? 0 : (" " + joined).includes(phrase) ? 1 : 2;
+    scored.push({ item, tier, key: n });
   }
-  return scored.sort((a, b) => a.score - b.score).slice(0, limit).map((s) => s.item);
+  return scored
+    .sort((a, b) => a.tier - b.tier || a.key.length - b.key.length || a.key.localeCompare(b.key, "lt"))
+    .slice(0, limit)
+    .map((s) => s.item);
 }

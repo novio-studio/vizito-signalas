@@ -8,7 +8,8 @@ import { createWatch, ensureUser, MAX_ACTIVE_WATCHES } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { maybeRefreshInstitutions } from "../src/ipr/refresh";
 import { IprClient } from "../src/ipr/client";
-import { getSpecialists, parseSpecialists, stripInstitution } from "../src/ipr/specialists";
+import { searchByName } from "../src/ipr/reference";
+import { getSpecialists, parseSpecialists, searchSpecialists, stripInstitution } from "../src/ipr/specialists";
 import { createTestDb } from "./d1";
 
 const NOW = Date.parse("2026-11-21T12:00:00+02:00");
@@ -214,7 +215,7 @@ describe("new watch wizard", () => {
     expect(await state()).toBeNull();
     const edits = net.tg("editMessageText");
     expect(edits[edits.length - 1].text).toBe(
-      "✅ <b>Stebiu!</b>\nLaisvų laikų iki jūsų pasirinktos datos dabar nėra (artimiausias – 2026 m. gruodžio 10 d. 09:00).\nPirmą pranešimą atsiųsiu per 15 min., jei bus laikų.",
+      "✅ <b>Stebiu!</b>\nDermatologas · Kauno klinikos\nLaisvų laikų iki jūsų pasirinktos datos dabar nėra (artimiausias – 2026 m. gruodžio 10 d. 09:00).\nPirmą pranešimą atsiųsiu per 15 min., jei bus laikų.",
     );
     const final = net.tg("sendMessage").pop();
     expect(final.reply_markup).toEqual(texts.MENU);
@@ -811,7 +812,7 @@ describe("watch a specific doctor", () => {
     await press(`w:dr:${JONAITIS}`);
     await press("w:un:any");
     await press("w:ok");
-    expect(net.tg("editMessageText").pop().text).toBe(`✅ <b>Stebiu!</b>\n${DOCTOR_NO_SLOTS}`);
+    expect(net.tg("editMessageText").pop().text).toBe(`✅ <b>Stebiu!</b>\nJonas Jonaitis · Kauno klinikos\n${DOCTOR_NO_SLOTS}`);
     expect(net.tg("sendMessage").pop().reply_markup).toEqual(texts.MENU);
     const watch = await row<{ criteria_json: string; status: string }>("SELECT criteria_json, status FROM watches");
     expect(watch!.status).toBe("active");
@@ -867,5 +868,113 @@ describe("watch a specific doctor", () => {
       { id: 9, name: "Rūta Jankauskienė" },
     ]);
     expect(stripInstitution("JONAS JONAITIS(Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos)")).toBe("JONAS JONAITIS");
+  });
+});
+
+describe("search refinement and paging", () => {
+  it("ranking: exact match, then a word starting with the query, then other matches; ties shorter, then alphabetical", () => {
+    const names = ["Kauno r. sav.", "Kaunas", "Kauno m. sav.", "Akmenės r. sav.", "Kaunakiemio", "Kauniškių"];
+    expect(searchByName(names, "kaunas", (n) => n)).toEqual(["Kaunas", "Kauniškių", "Kaunakiemio", "Kauno m. sav.", "Kauno r. sav."]);
+    expect(searchByName(names, "kauno", (n) => n)).toEqual(["Kauno m. sav.", "Kauno r. sav.", "Kaunas", "Kaunakiemio", "Kauniškių"]);
+    const doctors = [
+      { id: 1, name: "Jonas Jonaitis" },
+      { id: 2, name: "Jonas" },
+      { id: 3, name: "Ona Jonė" },
+      { id: 4, name: "Aldona Jonaitienė" },
+    ];
+    expect(searchSpecialists(doctors, "jonas").map((d) => d.id)).toEqual([2, 1]);
+    expect(searchSpecialists(doctors, "jon").map((d) => d.id)).toEqual([2, 3, 1, 4]);
+  });
+
+  const DOCTORS = Array.from({ length: 19 }, (_, i) => ({
+    id: 100 + i,
+    fullName: "",
+    spcAsmVardas: "PETRAS",
+    spcAsmPavarde: `PETRAITIS${String.fromCharCode(65 + i)}(Kauno klinikos)`,
+    institution: { istgId: KK },
+  }));
+
+  async function toDoctorPrompt() {
+    await start();
+    await press("w:who:a");
+    await press("w:spd");
+    await press("w:mu:6");
+    await say("klinikos");
+    wizardMessageId = (await state())!.message_id;
+    await press("w:di:" + KK);
+  }
+  const results = () => buttons(net.last).filter((b) => b.callback_data.startsWith("w:dr:")).map((b) => b.text);
+
+  it("more than 8 matches: count, range and paging; '🔄 Ieškoti kitaip' clears the results", async () => {
+    net.specialists = DOCTORS;
+    await toDoctorPrompt();
+    expect(net.last.text).toContain("Galite bet kada parašyti iš naujo.");
+    await say("petr");
+    wizardMessageId = (await state())!.message_id;
+    expect(net.last.text).toContain("Radau 19, rodau 1–8. Jei nematote reikiamo, parašykite tiksliau.");
+    expect(results()).toEqual(["Petras Petraitisa", "Petras Petraitisb", "Petras Petraitisc", "Petras Petraitisd", "Petras Petraitise", "Petras Petraitisf", "Petras Petraitisg", "Petras Petraitish"]);
+    expect(buttonFor(net.last, "Kiti ▶️")!.callback_data).toBe("w:fp:1");
+    expect(buttonFor(net.last, "◀️ Ankstesni")).toBeUndefined();
+    expect(buttonFor(net.last, "🔄 Ieškoti kitaip")!.callback_data).toBe("w:again");
+
+    await press("w:fp:1");
+    expect(net.last.text).toContain("Radau 19, rodau 9–16.");
+    expect(buttonFor(net.last, "◀️ Ankstesni")!.callback_data).toBe("w:fp:0");
+    await press("w:fp:2");
+    expect(net.last.text).toContain("Radau 19, rodau 17–19.");
+    expect(results()).toHaveLength(3);
+    expect(buttonFor(net.last, "Kiti ▶️")).toBeUndefined();
+    // A result from a later page can be chosen.
+    await press("w:dr:118");
+    expect(net.last.text).toContain("Iki kada");
+    await press("w:back");
+
+    await say("petr");
+    wizardMessageId = (await state())!.message_id;
+    await press("w:fp:1");
+    await press("w:again");
+    expect(net.last.text).toContain("Parašykite gydytojo pavardę ar jos dalį");
+    expect(net.last.text).not.toContain("Radau");
+    expect(results()).toEqual([]);
+    expect(buttonFor(net.last, "🔄 Ieškoti kitaip")).toBeUndefined();
+    expect(JSON.parse((await state())!.data_json).found).toBeUndefined();
+
+    // A new search starts again on page 1.
+    await say("petr");
+    wizardMessageId = (await state())!.message_id;
+    await press("w:fp:2");
+    await say("petraitisa");
+    expect(results()).toEqual(["Petras Petraitisa"]);
+    expect(net.last.text).toContain("Radau – pasirinkite:");
+  });
+
+  it("every typed search shows '🔄 Ieškoti kitaip' under its results, even when nothing was found", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:sps");
+    expect(net.last.text).toContain("Galite bet kada parašyti iš naujo.");
+    await say("psichiatras");
+    wizardMessageId = (await state())!.message_id;
+    expect(buttons(net.last).map((b) => b.text).slice(-3)).toEqual(["🔄 Ieškoti kitaip", "⬅️ Atgal", "✖️ Atšaukti"]);
+    await press("w:sp:221234");
+    await press("w:mus");
+    await say("zzzz");
+    wizardMessageId = (await state())!.message_id;
+    expect(net.last.text).toContain(NOTHING_FOUND);
+    expect(buttonFor(net.last, "🔄 Ieškoti kitaip")).toBeTruthy();
+    await press("w:again");
+    expect(net.last.text).toContain("Parašykite miesto ar rajono pavadinimą");
+    expect(net.last.text).not.toContain(NOTHING_FOUND);
+  });
+
+  it("'✅ Stebiu!' names the watch: specialty and municipality for any institution", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221227");
+    await press("w:mu:6");
+    await press("w:in:any");
+    await press("w:un:any");
+    await press("w:ok");
+    expect(net.tg("editMessageText").pop().text.split("\n").slice(0, 2)).toEqual(["✅ <b>Stebiu!</b>", "Neurologas · Kauno m."]);
   });
 });

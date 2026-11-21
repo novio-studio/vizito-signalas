@@ -1,6 +1,6 @@
 import { titleCaseName } from "../check/digest";
 import { IprClient, IprError } from "./client";
-import { normalize, REF_MAX_AGE_MS } from "./reference";
+import { REF_MAX_AGE_MS, searchByName } from "./reference";
 
 /** A doctor as kept in the cache: just the specialist id and the display name. */
 export interface Specialist {
@@ -66,21 +66,8 @@ export async function getSpecialists(db: D1Database, fetchFn: typeof fetch, orga
 
 /**
  * Doctors whose first name or surname starts with each typed word (case- and diacritic-insensitive):
- * "jonai" and "Jonaitis" find "Jonas Jonaitis", "jon" finds every Jonas. Surname matches first, then by name.
+ * "jonai" and "Jonaitis" find "Jonas Jonaitis", "jon" finds every Jonas. Ranked like searchByName.
  */
-export function searchSpecialists(items: Specialist[], query: string, limit: number): Specialist[] {
-  const words = normalize(query).split(/[\s,.-]+/).filter((w) => w.length > 0);
-  if (words.length === 0) return [];
-  const scored: { item: Specialist; surname: boolean; key: string }[] = [];
-  for (const item of items) {
-    const n = normalize(item.name);
-    const parts = n.split(/[\s-]+/);
-    if (!words.every((w) => parts.some((p) => p.startsWith(w)))) continue;
-    const surname = parts.slice(1).some((p) => p.startsWith(words[0]!));
-    scored.push({ item, surname, key: n });
-  }
-  return scored
-    .sort((a, b) => Number(b.surname) - Number(a.surname) || a.key.localeCompare(b.key))
-    .slice(0, limit)
-    .map((s) => s.item);
+export function searchSpecialists(items: Specialist[], query: string, limit = Infinity): Specialist[] {
+  return searchByName(items, query, (s) => s.name, limit, { trimEndings: false });
 }
