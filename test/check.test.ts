@@ -11,6 +11,7 @@ import { setSimulatedFailure } from "../src/dev/simulate";
 import { createTestDb } from "./d1";
 
 const NOW = Date.parse("2026-11-20T12:00:00+02:00");
+const MIN = 60_000;
 const ORG = 1000097423;
 const ADMIN = 111;
 const USER = 222;
@@ -356,33 +357,75 @@ describe("checking flow", () => {
   });
 
   it("alerts the admin once after 4 consecutive failures, again only after recovery", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "Dermatovenerologas", organizationName: "VšĮ „Kauno klinikos“" }, untilDate: null }, NOW);
+    const admin = () => net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text as string);
     net.iprStatus = 500;
-    for (let i = 0; i < 6; i++) await run({ now: NOW + i * 15 * 60_000 });
-    expect(net.messages.map((m) => m.chat_id)).toEqual([String(ADMIN)]);
-    expect(net.messages[0].text).toContain("4 kartus");
+    for (let i = 0; i < 6; i++) await run({ now: NOW + i * 15 * MIN });
+    expect(net.messages.every((m) => m.chat_id === String(ADMIN))).toBe(true);
+    expect(admin()).toEqual(["⚠️ e.sveikata neatsako jau ~30 min. Paskutinė klaida: http_status 500.", expect.stringContaining("4 kartus")]);
+
     net.iprStatus = 200;
-    await run({ now: NOW + 7 * 15 * 60_000 });
+    await run({ now: NOW + 7 * 15 * MIN });
+    expect(admin().slice(2)).toEqual(["✅ Vėl sėkmingai tikrinama: Dermatovenerologas · Kauno klinikos", "✅ e.sveikata vėl atsako (neveikė ~105 min.)."]);
+    await run({ now: NOW + 8 * 15 * MIN });
+    expect(admin()).toHaveLength(4);
+
     net.iprStatus = 500;
-    for (let i = 8; i < 12; i++) await run({ now: NOW + i * 15 * 60_000 });
-    expect(net.messages).toHaveLength(2);
+    for (let i = 9; i < 13; i++) await run({ now: NOW + i * 15 * MIN });
+    expect(admin().slice(4)).toEqual([expect.stringContaining("neatsako jau ~30 min."), expect.stringContaining("4 kartus")]);
   });
 
-  it("DEV_MODE failure simulation: every IPR call fails as HTTP 503 without a network call, alerts after 4", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+  it("outage alert: needs 3 runs in a row where every attempted search failed; runs that attempt nothing do not count", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: JONAITIS, untilDate: null }, NOW);
+    // Only the outage messages (the per-group alert fires here too).
+    const admin = () => net.messages.map((m) => m.text as string).filter((t) => t.includes("e.sveikata"));
+    // One group fails, the other answers: not an outage.
+    const failDerma: typeof fetch = (input, init) =>
+      new URL(String(input)).searchParams.get("professionCode") ? Promise.resolve(new Response("x", { status: 502 })) : net.fetch(input, init);
+    for (let i = 0; i < 3; i++) await runChecks(env, { fetch: failDerma, now: NOW + i * 15 * MIN, log: () => {} });
+    expect(admin()).toEqual([]);
+
+    net.iprStatus = 503; // backs off 30 min: runs inside the backoff attempt nothing and leave the count alone
+    const t0 = NOW + 3 * 15 * MIN;
+    await run({ now: t0 });
+    await run({ now: t0 + 5 * MIN });
+    await run({ now: t0 + 31 * MIN });
+    expect(admin()).toEqual([]);
+    await run({ now: t0 + 62 * MIN });
+    expect(admin()).toEqual(["⚠️ e.sveikata neatsako jau ~62 min. Paskutinė klaida: http_status 503."]);
+    // Persisted in the database: later failing runs do not repeat it.
+    await run({ now: t0 + 93 * MIN });
+    expect(admin().filter((t) => t.startsWith("⚠️"))).toHaveLength(1);
+  });
+
+  it("outage alert names a failure without HTTP status by its type only", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const down: typeof fetch = (input, init) =>
+      new URL(String(input)).hostname === "api.telegram.org" ? net.fetch(input, init) : Promise.reject(new TypeError("connection refused"));
+    for (let i = 0; i < 3; i++) await runChecks(env, { fetch: down, now: NOW + i * 15 * MIN, log: () => {} });
+    expect(net.messages.map((m) => m.text)).toEqual(["⚠️ e.sveikata neatsako jau ~30 min. Paskutinė klaida: network."]);
+  });
+
+  it("DEV_MODE failure simulation: no network call, every group every run, alerts and recovers at once", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "Dermatovenerologas", organizationName: "VšĮ „Kauno klinikos“" }, untilDate: null }, NOW);
     env.DEV_MODE = "1";
     await setSimulatedFailure(db, true);
-    // 503 backs a group off for 30 min, so the runs are spaced past it.
-    for (let i = 0; i < 4; i++) await run({ now: NOW + i * 31 * 60_000 });
+    const admin = () => net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text as string);
+    // Manual runs a minute apart: neither the 15-minute due rule nor the 503 backoff holds the group back.
+    for (let i = 0; i < 4; i++) expect(await run({ now: NOW + i * MIN })).toMatchObject({ groupsChecked: 1, groupsDeferred: 0 });
     expect(net.calls.filter((c) => c.url.hostname !== "api.telegram.org")).toHaveLength(0);
     expect(await row("SELECT last_status, last_error FROM watches WHERE id = ?", id)).toEqual({ last_status: "ipr_http", last_error: "IPR returned HTTP 503" });
-    expect(net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text)).toEqual([expect.stringContaining("4 kartus")]);
     expect(await row("SELECT consecutive_failures FROM search_runs")).toEqual({ consecutive_failures: 4 });
+    expect(admin()).toEqual(["⚠️ e.sveikata neatsako jau ~2 min. Paskutinė klaida: http_status 503.", expect.stringContaining("4 kartus")]);
 
     await setSimulatedFailure(db, false);
-    await run({ now: NOW + 4 * 31 * 60_000 });
-    expect(await row("SELECT consecutive_failures, alert_sent FROM search_runs")).toEqual({ consecutive_failures: 0, alert_sent: 0 });
+    expect(await run({ now: NOW + 4 * MIN })).toMatchObject({ groupsChecked: 1 });
     expect(net.calls.some((c) => c.url.hostname !== "api.telegram.org")).toBe(true);
+    expect(await row("SELECT consecutive_failures, alert_sent FROM search_runs")).toEqual({ consecutive_failures: 0, alert_sent: 0 });
+    expect(admin().slice(2)).toEqual(["✅ Vėl sėkmingai tikrinama: Dermatovenerologas · Kauno klinikos", "✅ e.sveikata vėl atsako (neveikė ~4 min.)."]);
+    // Only once: the next run follows the due rule again.
+    expect(await run({ now: NOW + 5 * MIN })).toMatchObject({ groupsChecked: 0 });
   });
 
   it("the failure simulation flag does nothing without DEV_MODE", async () => {
@@ -480,7 +523,6 @@ describe("checking flow", () => {
 });
 
 describe("spreading and skipping", () => {
-  const MIN = 60_000;
   const DAY = "2026-12-01";
   const detailCalls = () => net.count("/api/appointments/dates/public") + net.count("/api/appointments/public");
 

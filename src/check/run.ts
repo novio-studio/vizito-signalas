@@ -4,7 +4,7 @@ import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQue
 import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
 import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
-import { failingFetch, simulatingFailure } from "../dev/simulate";
+import { failingFetch, simulationMode } from "../dev/simulate";
 import { expiryNotice } from "../bot/texts";
 import { Notifier } from "./notifier";
 import { messageBody, type Sleep } from "./telegram";
@@ -22,6 +22,8 @@ export const DAYS_WITH_SLOTS = 2;
 export const MAX_CALENDAR_GROUPS = 6;
 export const BACKOFF_MS = 30 * 60 * 1000;
 export const ALERT_AFTER_FAILURES = 4;
+/** Runs in a row in which every attempted IPR search failed before the admin gets the outage alert. */
+export const OUTAGE_ALERT_RUNS = 3;
 const LOCK_TTL_MS = 10 * 60 * 1000;
 /** Rows kept in the runs table. */
 export const RUNS_KEPT = 200;
@@ -109,8 +111,8 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
   const now = options.now ?? started;
   const rawFetch = options.fetch ?? ((i, init) => fetch(i, init));
   const budget = new SubrequestBudget(options.budget ?? SUBREQUEST_BUDGET, limitConcurrency(rawFetch, MAX_PARALLEL_REQUESTS));
-  // The stale-check alert has its own single request, so a run that used the whole budget can still send it.
-  const alertBudget = new SubrequestBudget(1, rawFetch);
+  // The outage alert and the stale-check alert get their own requests, so a run that used the whole budget can still send them.
+  const alertBudget = new SubrequestBudget(2, rawFetch);
   const log = options.log ?? ((line) => console.log(line));
   const report: RunReport = { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 };
   const db = env.DB;
@@ -144,19 +146,22 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
 
     const groups = await loadGroups(db);
     // DEV_MODE outage simulation: no real request is made, every IPR call fails as HTTP 503.
-    const client = new IprClient({ fetch: (await simulatingFailure(env)) ? failingFetch : budget.fetch });
+    const simulation = await simulationMode(env);
+    const client = new IprClient({ fetch: simulation.failing ? failingFetch : budget.fetch });
+    const outage: OutageTally = { succeeded: 0, failed: 0, lastError: null };
     let stopped = notifier.stopped;
 
     const dueBefore = now - CHECK_INTERVAL_MIN * 60_000 + DUE_SLACK_MS;
 
     for (const { key, watches, run } of groups) {
       // Checked recently enough: a later run (every 5 min) takes it once it is due. A brand-new watch makes it due now.
-      if (run?.last_run_at != null && run.last_run_at > dueBefore && watches.every((w) => w.last_checked_at !== null)) continue;
+      const due = simulation.force || run?.last_run_at == null || run.last_run_at <= dueBefore || watches.some((w) => w.last_checked_at === null);
+      if (!due) continue;
       if (stopped || notifier.stopped) {
         report.groupsDeferred++;
         continue;
       }
-      if (run?.backoff_until != null && run.backoff_until > now) {
+      if (!simulation.force && run?.backoff_until != null && run.backoff_until > now) {
         report.groupsDeferred++;
         continue;
       }
@@ -178,21 +183,30 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         }
         if (!(error instanceof IprError)) throw error;
         report.groupsChecked++;
+        outage.failed++;
+        outage.lastError = error;
         await recordIprFailure(db, env, notifier, key, watches, run, error, now);
         continue;
       }
 
       report.groupsChecked++;
+      outage.succeeded++;
+      // The group had alerted the admin: say it works again. Retried on the next success unless sent.
+      let alertSent = 0;
+      if (run?.alert_sent && env.ADMIN_CHAT_ID) {
+        const text = `✅ Vėl sėkmingai tikrinama: ${criteriaTitle(watches[0]!.criteria, `Stebėjimas Nr. ${watches[0]!.id}`)}`;
+        if ((await notifier.send(env.ADMIN_CHAT_ID, messageBody(env.ADMIN_CHAT_ID, text))).kind !== "sent") alertSent = 1;
+      }
       if (found.detailsSkipped) report.detailsSkipped = (report.detailsSkipped ?? 0) + found.detailsSkipped;
       await db.batch([
         db
           .prepare(
             `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until)
-             VALUES (?1, ?2, 'ok', NULL, ?3, 0, 0, NULL)
+             VALUES (?1, ?2, 'ok', NULL, ?3, 0, ?4, NULL)
              ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = 'ok', last_error = NULL,
-               earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = 0, backoff_until = NULL`,
+               earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = excluded.alert_sent, backoff_until = NULL`,
           )
-          .bind(key, now, found.earliest),
+          .bind(key, now, found.earliest, alertSent),
         db.prepare(`DELETE FROM summary_groups WHERE query_key = ?1`).bind(key),
         ...found.states.map((g) =>
           db
@@ -216,7 +230,9 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     await db.prepare(`DELETE FROM summary_groups WHERE query_key NOT IN (SELECT query_key FROM watches WHERE status = 'active')`).run();
     const oldest = await oldestGroupAge(db, now);
     if (oldest !== null) report.oldestAgeMs = oldest;
-    await staleAlert(db, env, new Notifier(db, alertBudget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep), oldest, report.groupsDeferred);
+    const alertNotifier = new Notifier(db, alertBudget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep);
+    await outageAlert(db, env, alertNotifier, outage, now);
+    await staleAlert(db, env, alertNotifier, oldest, report.groupsDeferred);
   } finally {
     await releaseLock(db, now);
   }
@@ -282,6 +298,61 @@ export async function oldestGroupAge(db: D1Database, now: number): Promise<numbe
     )
     .first<{ t: number | null }>();
   return row?.t == null ? null : Math.max(0, now - row.t);
+}
+
+interface OutageTally {
+  succeeded: number;
+  failed: number;
+  lastError: IprError | null;
+}
+
+interface OutageState {
+  /** Runs in a row in which every attempted search failed. */
+  runs: number;
+  /** When the first of those runs happened. */
+  since: number;
+  alerted: boolean;
+}
+
+const OUTAGE_KEY = "ipr_outage";
+
+/**
+ * Whole-portal outage: after OUTAGE_ALERT_RUNS runs in a row whose IPR searches all failed, one admin
+ * message; when a later run has a successful search, one recovery message. Runs that attempted no search
+ * leave the state alone. State lives in settings so restarts never repeat a message; unsent ones retry.
+ */
+async function outageAlert(db: D1Database, env: Env, notifier: Notifier, tally: OutageTally, now: number): Promise<void> {
+  if (tally.succeeded === 0 && tally.failed === 0) return;
+  const raw = (await db.prepare(`SELECT value FROM settings WHERE key = ?1`).bind(OUTAGE_KEY).first<{ value: string }>())?.value;
+  let state: OutageState | null = null;
+  try {
+    state = raw ? (JSON.parse(raw) as OutageState) : null;
+  } catch {
+    state = null;
+  }
+  const minutes = (since: number) => Math.max(0, Math.round((now - since) / 60_000));
+
+  if (tally.succeeded > 0) {
+    if (!state) return;
+    if (state.alerted && env.ADMIN_CHAT_ID) {
+      const text = `✅ e.sveikata vėl atsako (neveikė ~${minutes(state.since)} min.).`;
+      if ((await notifier.send(env.ADMIN_CHAT_ID, messageBody(env.ADMIN_CHAT_ID, text))).kind !== "sent") return;
+    }
+    await db.prepare(`DELETE FROM settings WHERE key = ?1`).bind(OUTAGE_KEY).run();
+    return;
+  }
+
+  const next: OutageState = { runs: (state?.runs ?? 0) + 1, since: state?.since ?? now, alerted: state?.alerted ?? false };
+  if (next.runs >= OUTAGE_ALERT_RUNS && !next.alerted && env.ADMIN_CHAT_ID) {
+    const error = tally.lastError!;
+    const kind = [error.type, error.httpStatus].filter((part) => part !== undefined).join(" ");
+    const text = `⚠️ e.sveikata neatsako jau ~${minutes(next.since)} min. Paskutinė klaida: ${kind}.`;
+    if ((await notifier.send(env.ADMIN_CHAT_ID, messageBody(env.ADMIN_CHAT_ID, text))).kind === "sent") next.alerted = true;
+  }
+  await db
+    .prepare(`INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    .bind(OUTAGE_KEY, JSON.stringify(next))
+    .run();
 }
 
 /** One admin message when checks fall behind (> STALE_ALERT_MS), one when they recover. Unsent ones retry next run. */
