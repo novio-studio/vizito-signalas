@@ -1,4 +1,4 @@
-import { callTelegram, TelegramError } from "../check/telegram";
+import { callTelegramPatiently, realSleep, TelegramError, type Sleep } from "../check/telegram";
 
 export type ReplyMarkup = Record<string, unknown>;
 
@@ -9,15 +9,19 @@ export interface InlineKeyboardButton {
 
 export const inlineKeyboard = (rows: InlineKeyboardButton[][]): ReplyMarkup => ({ inline_keyboard: rows });
 
-/** Thin Bot API wrapper. All texts are Telegram HTML. */
+/** Thin Bot API wrapper. All texts are Telegram HTML. A 429 with retry_after ≤ 10 s is waited out once. */
 export class BotApi {
+  /** Callback query ids already answered, so the handler can answer any it missed. */
+  readonly answered = new Set<string>();
+
   constructor(
     private readonly fetchFn: typeof fetch,
     private readonly token: string,
+    private readonly sleep: Sleep = realSleep,
   ) {}
 
   call<T = unknown>(method: string, body: Record<string, unknown>): Promise<T> {
-    return callTelegram<T>(this.fetchFn, this.token, method, body);
+    return callTelegramPatiently<T>(this.fetchFn, this.token, method, body, this.sleep);
   }
 
   async send(chatId: number, text: string, markup?: ReplyMarkup): Promise<void> {
@@ -72,6 +76,7 @@ export class BotApi {
   }
 
   async answer(callbackQueryId: string, text?: string, alert = false): Promise<void> {
+    this.answered.add(callbackQueryId);
     await this.call("answerCallbackQuery", {
       callback_query_id: callbackQueryId,
       ...(text && { text }),

@@ -3,7 +3,10 @@ import type { Env } from "../env";
 import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
 import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
 import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
-import { sendTelegram, TelegramError } from "./telegram";
+import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
+import { expiryNotice } from "../bot/texts";
+import { Notifier } from "./notifier";
+import { messageBody, type Sleep } from "./telegram";
 import { DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
 
 /** Outgoing requests per invocation. The Workers free plan allows ~50. */
@@ -21,6 +24,8 @@ export const ALERT_AFTER_FAILURES = 4;
 const LOCK_TTL_MS = 10 * 60 * 1000;
 /** Rows kept in the runs table. */
 export const RUNS_KEPT = 200;
+/** "Watch ended" messages per run; the rest wait for the next run. */
+export const MAX_EXPIRY_NOTICES = 10;
 
 export type CheckErrorType = "ipr_network" | "ipr_timeout" | "ipr_http" | "ipr_bad_shape" | "telegram_failed";
 
@@ -29,6 +34,8 @@ export interface RunOptions {
   now?: number;
   budget?: number;
   log?: (line: string) => void;
+  /** Waits out Telegram's retry_after; injectable for tests. */
+  sleep?: Sleep;
 }
 
 export interface RunReport {
@@ -37,6 +44,12 @@ export interface RunReport {
   groupsDeferred: number;
   subrequests: number;
   notificationsSent: number;
+  /** Watches that expired in this run (omitted when 0). */
+  expired?: number;
+  /** Users removed because their chat is gone (omitted when 0). */
+  usersRemoved?: number;
+  /** Telegram asked to wait longer than we do: the rest of the run's notifications were skipped. */
+  floodStopped?: boolean;
   durationMs: number;
 }
 
@@ -71,7 +84,10 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
   const log = options.log ?? ((line) => console.log(line));
   const report: RunReport = { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 };
   const db = env.DB;
+  const notifier = new Notifier(db, budget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep);
   const finish = async () => {
+    if (notifier.removed.size) report.usersRemoved = notifier.removed.size;
+    if (notifier.stopped) report.floodStopped = true;
     report.subrequests = budget.used;
     report.durationMs = Date.now() - started;
     log(JSON.stringify({ event: "check_run", ...report }));
@@ -90,12 +106,18 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
   }
 
   try {
+    // Expire first so expired watches are neither checked nor counted; then tell their owners.
+    const expired = await expireWatches(db, vilniusDate(now), now);
+    if (expired) report.expired = expired;
+    await pruneExpired(db, now);
+    await sendExpiryNotices(db, notifier);
+
     const groups = await loadGroups(db);
     const client = new IprClient({ fetch: budget.fetch });
-    let stopped = false;
+    let stopped = notifier.stopped;
 
     for (const { key, watches, run } of groups) {
-      if (stopped) {
+      if (stopped || notifier.stopped) {
         report.groupsDeferred++;
         continue;
       }
@@ -121,7 +143,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         }
         if (!(error instanceof IprError)) throw error;
         report.groupsChecked++;
-        await recordIprFailure(db, env, budget, key, watches, run, error, now);
+        await recordIprFailure(db, env, notifier, key, watches, run, error, now);
         continue;
       }
 
@@ -137,8 +159,9 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         .run();
 
       for (const watch of watches) {
-        const outcome = await notifyWatch(db, env, budget, watch, found.slots, now);
+        const outcome = await notifyWatch(db, notifier, watch, found.slots, now);
         report.notificationsSent += outcome.sent;
+        if (notifier.removed.has(watch.chat_id)) continue; // user and watch are gone
         await updateWatch(db, watch.id, now, outcome.error ? "telegram_failed" : "ok", outcome.error);
         if (outcome.budgetExhausted) stopped = true;
       }
@@ -163,6 +186,25 @@ async function recordRun(db: D1Database, now: number, report: RunReport, log: (l
     ]);
   } catch (error) {
     log(JSON.stringify({ event: "run_record_failed", error: String((error as Error)?.message ?? error) }));
+  }
+}
+
+/** One "watch ended" message per expired watch, oldest first. Unsent ones are retried next run. */
+async function sendExpiryNotices(db: D1Database, notifier: Notifier): Promise<void> {
+  const rows = await db
+    .prepare(
+      `SELECT id, chat_id, criteria_json, until_date FROM watches
+       WHERE status = 'expired' AND expiry_notice_sent = 0 AND until_date IS NOT NULL ORDER BY expired_at, id LIMIT ?1`,
+    )
+    .bind(MAX_EXPIRY_NOTICES)
+    .all<Pick<WatchView, "id" | "criteria_json" | "until_date"> & { chat_id: number }>();
+  for (const watch of rows.results) {
+    const { text, markup } = expiryNotice(watch);
+    const outcome = await notifier.send(watch.chat_id, { ...messageBody(watch.chat_id, text, [], "HTML"), reply_markup: markup });
+    if (outcome.kind === "stopped" || outcome.kind === "budget") return;
+    // A 4xx other than the gone/flood cases will not get better: give up rather than retry for 30 days.
+    const giveUp = outcome.kind === "failed" && (outcome.error.status ?? 500) < 500;
+    if (outcome.kind === "sent" || giveUp) await db.prepare(`UPDATE watches SET expiry_notice_sent = 1 WHERE id = ?1`).bind(watch.id).run();
   }
 }
 
@@ -374,8 +416,7 @@ function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof diges
 
 async function notifyWatch(
   db: D1Database,
-  env: Env,
-  budget: SubrequestBudget,
+  notifier: Notifier,
   watch: WatchRow,
   slots: FoundSlot[],
   now: number,
@@ -399,12 +440,16 @@ async function notifyWatch(
     watch,
     fresh.map(([, found]) => found),
   );
-  try {
-    await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, watch.chat_id, text, buttons, "HTML");
-  } catch (error) {
-    if (error instanceof BudgetExceededError) return { sent: 0, error: null, budgetExhausted: true };
-    if (error instanceof TelegramError) return { sent: 0, error: error.message, budgetExhausted: false };
-    throw error;
+  const outcome = await notifier.send(watch.chat_id, messageBody(watch.chat_id, text, buttons, "HTML"));
+  switch (outcome.kind) {
+    case "budget":
+      return { sent: 0, error: null, budgetExhausted: true };
+    case "gone":
+      return { sent: 0, error: null, budgetExhausted: false };
+    case "stopped":
+      return { sent: 0, error: "Telegram rate limited", budgetExhausted: false };
+    case "failed":
+      return { sent: 0, error: outcome.error.message, budgetExhausted: false };
   }
 
   // Only after Telegram answered ok: remember the slots and move the frontier to the latest one shown.
@@ -438,7 +483,7 @@ function iprErrorType(error: IprError): CheckErrorType {
 async function recordIprFailure(
   db: D1Database,
   env: Env,
-  budget: SubrequestBudget,
+  notifier: Notifier,
   key: string,
   watches: WatchRow[],
   run: RunRow | null,
@@ -453,12 +498,8 @@ async function recordIprFailure(
   if (failures >= ALERT_AFTER_FAILURES && !alertSent && env.ADMIN_CHAT_ID) {
     const detail = error.message.replace(/\bIPR\b/g, "portalas");
     const text = `Vizito signalas: vizitų paieška nepavyksta ${failures} kartus iš eilės.\nquery_key: ${key}\nKlaida: ${error.type}: ${detail}`;
-    try {
-      await sendTelegram(budget.fetch, env.TELEGRAM_BOT_TOKEN, env.ADMIN_CHAT_ID, text);
-      alertSent = 1;
-    } catch {
-      // Retried on the next failing run.
-    }
+    // Retried on the next failing run unless sent.
+    if ((await notifier.send(env.ADMIN_CHAT_ID, messageBody(env.ADMIN_CHAT_ID, text))).kind === "sent") alertSent = 1;
   }
 
   await db

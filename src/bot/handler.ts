@@ -1,9 +1,22 @@
-import { deleteUserData, deleteWatch, ensureUser, getWatch, listWatches, setWatchStatus, WatchLimitError } from "../db/watches";
+import { isGoneChat, type Sleep } from "../check/telegram";
+import { addMonths, vilniusDate } from "../check/time";
+import {
+  deleteUserData,
+  deleteWatch,
+  ensureUser,
+  extendExpiredWatch,
+  getWatch,
+  listWatches,
+  removeGoneUser,
+  setWatchStatus,
+  WatchLimitError,
+} from "../db/watches";
 import type { Env } from "../env";
 import { isAdminCommand, runAdminCommand } from "./admin";
 import { BotApi } from "./api";
+import { countUpdate, isDoubleTap } from "./limits";
 import * as t from "./texts";
-import { startWizard, wizardCallback, wizardText, type WizardCtx } from "./wizard";
+import { DUPLICATE_WATCH, startWizard, wizardCallback, wizardText, type WizardCtx } from "./wizard";
 
 /** The parts of a Telegram Update this bot reads. */
 export interface Update {
@@ -30,6 +43,8 @@ interface CallbackQuery {
 export interface BotOptions {
   fetch?: typeof fetch;
   now?: number;
+  sleep?: Sleep;
+  log?: (line: string) => void;
 }
 
 interface Ctx extends WizardCtx {
@@ -48,15 +63,40 @@ function parseCommand(text: string): string | null {
 
 export async function handleUpdate(env: Env, update: Update, options: BotOptions = {}): Promise<void> {
   const fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
+  const log = options.log ?? ((line) => console.log(line));
   const ctx: Ctx = {
     env,
     db: env.DB,
-    api: new BotApi(fetchFn, env.TELEGRAM_BOT_TOKEN),
+    api: new BotApi(fetchFn, env.TELEGRAM_BOT_TOKEN, options.sleep),
     fetch: fetchFn,
     now: options.now ?? Date.now(),
   };
-  if (update.message) await onMessage(ctx, update.message);
-  else if (update.callback_query) await onCallback(ctx, update.callback_query);
+  const query = update.callback_query;
+  const chat = update.message?.chat ?? query?.message?.chat;
+  const chatId = chat?.type === "private" && Number.isSafeInteger(chat.id) ? chat.id : null;
+
+  try {
+    if (chatId !== null) {
+      const verdict = await countUpdate(ctx.db, chatId, ctx.now);
+      if (verdict !== "ok") {
+        if (query) await ctx.api.answer(query.id, verdict === "limited_warn" ? t.RATE_LIMITED : undefined);
+        else if (verdict === "limited_warn") await ctx.api.send(chatId, t.RATE_LIMITED);
+        return;
+      }
+      if (query?.message && (await isDoubleTap(ctx.db, chatId, query.message.message_id, query.data ?? "", ctx.now))) {
+        return ctx.api.answer(query.id);
+      }
+    }
+    if (update.message) await onMessage(ctx, update.message);
+    else if (query) await onCallback(ctx, query);
+  } catch (error) {
+    // The chat can no longer receive anything: forget the user, as /delete would.
+    if (chatId !== null && isGoneChat(error)) return removeGoneUser(ctx.db, chatId, (error as Error).message, ctx.now, log);
+    throw error;
+  } finally {
+    // Every callback query gets an answer, even when handling failed, so the button stops spinning.
+    if (query && !ctx.api.answered.has(query.id)) await ctx.api.answer(query.id).catch(() => {});
+  }
 }
 
 async function onMessage(ctx: Ctx, message: Message): Promise<void> {
@@ -105,8 +145,13 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
   }
 
   if (data.startsWith("w:")) return wizardCallback(ctx, chatId, messageId, query.id, data);
+  if (data === "nw") {
+    await ctx.api.answer(query.id);
+    await ensureUser(ctx.db, chatId, isAdminChat(ctx.env, chatId), ctx.now);
+    return startWizard(ctx, chatId);
+  }
 
-  const m = /^(p|r|d|dy|dn):(\d{1,15})$/.exec(data);
+  const m = /^(p|r|d|dy|dn|x):(\d{1,15})$/.exec(data);
   if (!m) return ctx.api.answer(query.id);
   const action = m[1]!;
   const watchId = Number(m[2]);
@@ -119,8 +164,14 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
   }
 
   switch (action) {
+    case "x":
+      return extend(ctx, chatId, messageId, query.id, watchId);
     case "p":
     case "r": {
+      if (watch.status === "expired") {
+        await ctx.api.answer(query.id, t.WATCH_EXPIRED);
+        return ctx.api.edit(chatId, messageId, t.watchCard(watch, ctx.now), t.watchButtons(watch));
+      }
       try {
         await setWatchStatus(ctx.db, chatId, watchId, action === "p" ? "paused" : "active");
       } catch (error) {
@@ -144,4 +195,28 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
       await ctx.api.answer(query.id);
       return ctx.api.edit(chatId, messageId, t.watchDeleted(t.watchLabel(watch)));
   }
+}
+
+/** "🔁 Stebėti dar mėnesį" on an expiry message: same criteria, until today + 1 month (Vilnius). */
+async function extend(ctx: Ctx, chatId: number, messageId: number, queryId: string, watchId: number): Promise<void> {
+  const untilDate = addMonths(vilniusDate(ctx.now), 1);
+  let result;
+  try {
+    result = await extendExpiredWatch(ctx.db, chatId, watchId, untilDate);
+  } catch (error) {
+    if (error instanceof WatchLimitError) return ctx.api.answer(queryId, t.LIMIT_REACHED, true);
+    throw error;
+  }
+  if (!result.ok && result.reason === "duplicate") {
+    await ctx.api.answer(queryId);
+    await ctx.api.edit(chatId, messageId, DUPLICATE_WATCH);
+    return ctx.api.send(chatId, t.watchCard(result.duplicate, ctx.now), t.watchButtons(result.duplicate));
+  }
+  const watch = await getWatch(ctx.db, chatId, watchId);
+  if (!watch) {
+    await ctx.api.answer(queryId, t.WATCH_NOT_FOUND, true);
+    return ctx.api.edit(chatId, messageId, t.WATCH_NOT_FOUND);
+  }
+  await ctx.api.answer(queryId, result.ok ? t.extendedOk(untilDate) : t.NOT_EXPIRED);
+  return ctx.api.edit(chatId, messageId, t.watchCard(watch, ctx.now), t.watchButtons(watch));
 }

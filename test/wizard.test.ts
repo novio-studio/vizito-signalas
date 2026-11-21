@@ -124,7 +124,8 @@ let net: FakeNet;
 let updateId = 0;
 let clock = NOW;
 
-const send = (update: Update) => handleUpdate(env, update, { fetch: net.fetch, now: clock });
+// Each update arrives 2.5 s after the previous one, like a person tapping (and past the double-tap window).
+const send = (update: Update) => handleUpdate(env, update, { fetch: net.fetch, now: (clock += 2_500), log: () => {} });
 const say = (text: string, chatId = USER) => send({ update_id: ++updateId, message: { message_id: ++updateId, chat: { id: chatId, type: "private" }, text } });
 const press = (data: string, messageId?: number, chatId = USER) =>
   send({ update_id: ++updateId, callback_query: { id: "cb" + updateId, from: { id: chatId }, message: { message_id: messageId ?? wizardMessageId, chat: { id: chatId, type: "private" } }, data } });

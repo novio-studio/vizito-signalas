@@ -61,16 +61,19 @@ async function stats(db: D1Database, now: number): Promise<string> {
       `SELECT (SELECT COUNT(*) FROM users) AS users,
               (SELECT COUNT(*) FROM watches WHERE status = 'active') AS active,
               (SELECT COUNT(*) FROM watches WHERE status = 'paused') AS paused,
+              (SELECT COUNT(*) FROM watches WHERE status = 'expired') AS expired,
+              (SELECT COUNT(*) FROM removed_users WHERE removed_at > ?2) AS removed,
               (SELECT COUNT(DISTINCT query_key) FROM watches WHERE status = 'active') AS groups,
               (SELECT COALESCE(SUM(notifications_sent), 0) FROM runs WHERE started_at > ?1) AS digests,
               (SELECT COUNT(*) FROM runs WHERE started_at > ?1) AS runs`,
     )
-    .bind(now - DAY_MS)
-    .first<{ users: number; active: number; paused: number; groups: number; digests: number; runs: number }>())!;
+    .bind(now - DAY_MS, now - 7 * DAY_MS)
+    .first<{ users: number; active: number; paused: number; expired: number; removed: number; groups: number; digests: number; runs: number }>())!;
   return [
     "<b>📊 Statistika</b>",
     `Naudotojai: ${r.users}`,
-    `Stebėjimai: aktyvūs ${r.active}, pristabdyti ${r.paused}`,
+    `Stebėjimai: aktyvūs ${r.active}, pristabdyti ${r.paused}, pasibaigę ${r.expired}`,
+    `Pašalinti naudotojai (užblokavo botą) per 7 d.: ${r.removed}`,
     `Užklausų grupės (aktyvios): ${r.groups}`,
     `Pranešimai per 24 val.: ${r.digests} (paleidimų: ${r.runs})`,
   ].join("\n");

@@ -47,6 +47,11 @@ Kai norėsite pradėti, spauskite „${BTN_NEW}“.`;
 
 export const UNKNOWN_TEXT = "Atsiprašau, nesupratau. 🙂 Pasirinkite, ką norite daryti, meniu apačioje 👇";
 
+export const RATE_LIMITED = "Per daug paspaudimų – palaukite minutę.";
+export const BTN_EXTEND = "🔁 Stebėti dar mėnesį";
+export const WATCH_EXPIRED = "Šis stebėjimas jau baigėsi.";
+export const NOT_EXPIRED = "Šis stebėjimas dar veikia.";
+
 export const WATCH_NOT_FOUND = "Šio stebėjimo neradau. Galbūt jis jau ištrintas.";
 export const PAUSED_OK = "Stebėjimas pristabdytas.";
 export const RESUMED_OK = "Stebėjimas vėl veikia.";
@@ -107,8 +112,8 @@ export function watchLabel(watch: Pick<WatchView, "id" | "criteria_json">): stri
 export function watchCard(watch: WatchView, now: number): string {
   const lines = [`<b>📌 ${escapeHtml(watchLabel(watch))}</b>`];
   // Noon avoids any edge of the day when formatting in Vilnius time.
-  lines.push(watch.until_date ? `🗓️ Iki ${longDate.format(vilniusMidnight(watch.until_date) + 12 * 3600_000)}` : "🗓️ Bet kuri data");
-  lines.push(watch.status === "active" ? "✅ Stebima" : "⏸ Pristabdyta");
+  lines.push(watch.until_date ? `🗓️ Iki ${dateInWords(watch.until_date)}` : "🗓️ Bet kuri data");
+  lines.push(watch.status === "active" ? "✅ Stebima" : watch.status === "expired" ? "⌛ Baigėsi" : "⏸ Pristabdyta");
   lines.push(watch.last_checked_at ? `🕒 Tikrinta: ${relativeVilniusTime(watch.last_checked_at, now)}` : "🕒 Dar netikrinta");
   if (watch.status === "active" && watch.last_status && watch.last_status !== "ok") {
     lines.push("⚠️ Paskutinį kartą patikrinti nepavyko – bandysiu dar kartą.");
@@ -116,7 +121,14 @@ export function watchCard(watch: WatchView, now: number): string {
   return lines.join("\n");
 }
 
+/** "2026 m. gruodžio 15 d." for a YYYY-MM-DD date. */
+export function dateInWords(date: string): string {
+  // Noon avoids any edge of the day when formatting in Vilnius time.
+  return longDate.format(vilniusMidnight(date) + 12 * 3600_000);
+}
+
 export function watchButtons(watch: WatchView): ReplyMarkup {
+  if (watch.status === "expired") return inlineKeyboard([[{ text: "🗑 Ištrinti", callback_data: `d:${watch.id}` }]]);
   const toggle =
     watch.status === "active"
       ? { text: "⏸ Pristabdyti", callback_data: `p:${watch.id}` }
@@ -138,4 +150,16 @@ export function deleteWatchAsk(watch: WatchView, now: number): { text: string; m
 
 export function watchDeleted(label: string): string {
   return `🗑 Stebėjimas „${escapeHtml(label)}“ ištrintas.`;
+}
+
+/** The one message a user gets when a watch's until date has passed. */
+export function expiryNotice(watch: Pick<WatchView, "id" | "criteria_json" | "until_date">): { text: string; markup: ReplyMarkup } {
+  return {
+    text: `⌛ Stebėjimas baigėsi\n${escapeHtml(watchLabel(watch))}\nIki ${dateInWords(watch.until_date!)} laisvo laiko neradau.`,
+    markup: inlineKeyboard([[{ text: BTN_EXTEND, callback_data: `x:${watch.id}` }], [{ text: BTN_NEW, callback_data: "nw" }]]),
+  };
+}
+
+export function extendedOk(untilDate: string): string {
+  return `Stebėsiu iki ${dateInWords(untilDate)}`;
 }

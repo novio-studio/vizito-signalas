@@ -1,6 +1,6 @@
 import { isChildrenService, isGeneralService, shortServiceName, summaryQuery, type WatchCriteria } from "../check/criteria";
 import { escapeHtml, shortDay, shortOrganization } from "../check/digest";
-import { vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
+import { addMonths, vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
 import { canActivateMore, createWatch, findDuplicateWatch, WatchLimitError } from "../db/watches";
 import { IprClient, IprError } from "../ipr/client";
 import {
@@ -302,14 +302,6 @@ export function friendlyProfession(name: string): string {
 
 function addDays(date: string, days: number): string {
   return new Date(Date.parse(date + "T00:00:00Z") + days * 86_400_000).toISOString().slice(0, 10);
-}
-
-function addMonths(date: string, months: number): string {
-  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-  const target = new Date(Date.UTC(y, m - 1 + months, 1));
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(d, lastDay));
-  return target.toISOString().slice(0, 10);
 }
 
 function validDate(y: number, m: number, d: number): string | null {
