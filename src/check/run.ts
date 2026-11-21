@@ -193,13 +193,13 @@ async function recordRun(db: D1Database, now: number, report: RunReport, log: (l
 async function sendExpiryNotices(db: D1Database, notifier: Notifier): Promise<void> {
   const rows = await db
     .prepare(
-      `SELECT id, chat_id, criteria_json, until_date FROM watches
-       WHERE status = 'expired' AND expiry_notice_sent = 0 AND until_date IS NOT NULL ORDER BY expired_at, id LIMIT ?1`,
+      `SELECT id, chat_id, criteria_json, until_date, (SELECT COUNT(*) FROM notified n WHERE n.watch_id = watches.id) AS notified_count
+       FROM watches WHERE status = 'expired' AND expiry_notice_sent = 0 AND until_date IS NOT NULL ORDER BY expired_at, id LIMIT ?1`,
     )
     .bind(MAX_EXPIRY_NOTICES)
-    .all<Pick<WatchView, "id" | "criteria_json" | "until_date"> & { chat_id: number }>();
+    .all<Pick<WatchView, "id" | "criteria_json" | "until_date"> & { chat_id: number; notified_count: number }>();
   for (const watch of rows.results) {
-    const { text, markup } = expiryNotice(watch);
+    const { text, markup } = expiryNotice(watch, watch.notified_count);
     const outcome = await notifier.send(watch.chat_id, { ...messageBody(watch.chat_id, text, [], "HTML"), reply_markup: markup });
     if (outcome.kind === "stopped" || outcome.kind === "budget") return;
     // A 4xx other than the gone/flood cases will not get better: give up rather than retry for 30 days.

@@ -152,10 +152,24 @@ export function watchDeleted(label: string): string {
   return `🗑 Stebėjimas „${escapeHtml(label)}“ ištrintas.`;
 }
 
-/** The one message a user gets when a watch's until date has passed. */
-export function expiryNotice(watch: Pick<WatchView, "id" | "criteria_json" | "until_date">): { text: string; markup: ReplyMarkup } {
+/** "1 laisvą laiką", "2 laisvus laikus", "10 laisvų laikų", "21 laisvą laiką" (accusative, Lithuanian plural rules). */
+export function freeSlotsAccusative(n: number): string {
+  const lastTwo = n % 100;
+  const last = n % 10;
+  if (last === 0 || (lastTwo >= 11 && lastTwo <= 19)) return `${n} laisvų laikų`;
+  if (last === 1) return `${n} laisvą laiką`;
+  return `${n} laisvus laikus`;
+}
+
+/** The one message a user gets when a watch's until date has passed; `notifiedCount` = slots ever sent for it. */
+export function expiryNotice(watch: Pick<WatchView, "id" | "criteria_json" | "until_date">, notifiedCount = 0): { text: string; markup: ReplyMarkup } {
+  const until = `Iki ${dateInWords(watch.until_date!)}`;
+  const outcome =
+    notifiedCount > 0
+      ? `${until} pranešiau apie ${freeSlotsAccusative(notifiedCount)}. Jei dar neužsiregistravote – galite stebėti toliau.`
+      : `${until} laisvo laiko neradau.`;
   return {
-    text: `⌛ Stebėjimas baigėsi\n${escapeHtml(watchLabel(watch))}\nIki ${dateInWords(watch.until_date!)} laisvo laiko neradau.`,
+    text: `⌛ Stebėjimas baigėsi\n${escapeHtml(watchLabel(watch))}\n${outcome}`,
     markup: inlineKeyboard([[{ text: BTN_EXTEND, callback_data: `x:${watch.id}` }], [{ text: BTN_NEW, callback_data: "nw" }]]),
   };
 }

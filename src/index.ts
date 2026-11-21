@@ -1,6 +1,6 @@
 import { handleWebhook, setupWebhook, WEBHOOK_PATH } from "./bot/webhook";
 import { runChecks } from "./check/run";
-import { seed, unseed } from "./dev/seed";
+import { ageWatch, seed, unseed } from "./dev/seed";
 import type { Env } from "./env";
 import { runProbe } from "./ipr/probe";
 import { maybeRefreshInstitutions } from "./ipr/refresh";
@@ -26,6 +26,12 @@ export default {
       if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
       const deleted = await unseed(env.DB, id);
       return Response.json({ id, deleted }, { status: deleted ? 200 : 404 });
+    }
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/age") {
+      const id = Number(url.searchParams.get("id"));
+      if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
+      const untilDate = await ageWatch(env.DB, id);
+      return Response.json(untilDate ? { id, until_date: untilDate } : { id, error: "no active or paused watch with this id" }, { status: untilDate ? 200 : 404 });
     }
     return new Response("Not found", { status: 404 });
   },

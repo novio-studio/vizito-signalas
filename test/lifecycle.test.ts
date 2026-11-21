@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handleUpdate, type Update } from "../src/bot/handler";
 import { RATE_LIMIT } from "../src/bot/limits";
 import * as texts from "../src/bot/texts";
+import worker from "../src/index";
 import type { WatchCriteria } from "../src/check/criteria";
 import { runChecks } from "../src/check/run";
 import { createWatch, ensureUser, EXPIRED_KEPT_MS, MAX_ACTIVE_WATCHES } from "../src/db/watches";
@@ -421,5 +422,50 @@ describe("abuse protection", () => {
     await handle(message(ALICE, "/delete"), NOW);
     await handle(callback(ALICE, "ua:y"), NOW + 1);
     expect(await count("SELECT COUNT(*) AS n FROM chat_limits WHERE chat_id = ?", ALICE)).toBe(0);
+  });
+});
+
+describe("honest expiry notice", () => {
+  it("one plural helper for the number of free times", () => {
+    const cases: [number, string][] = [
+      [1, "1 laisvą laiką"], [2, "2 laisvus laikus"], [9, "9 laisvus laikus"], [10, "10 laisvų laikų"], [11, "11 laisvų laikų"],
+      [19, "19 laisvų laikų"], [20, "20 laisvų laikų"], [21, "21 laisvą laiką"], [22, "22 laisvus laikus"], [101, "101 laisvą laiką"],
+      [111, "111 laisvų laikų"], [112, "112 laisvų laikų"],
+    ];
+    for (const [n, phrase] of cases) expect(texts.freeSlotsAccusative(n)).toBe(phrase);
+  });
+
+  it("tells how many free times were sent when there were some", async () => {
+    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2026-12-05" }, NOW);
+    for (const a of ["1", "2", "3"]) await db.prepare("INSERT INTO notified (watch_id, appointment_id, notified_at) VALUES (?, ?, ?)").bind(id, a, NOW).run();
+    await run(NOW);
+    expect(net.messages[0].text).toBe(
+      "⌛ Stebėjimas baigėsi\nDermatovenerologas · Kauno klinikos\nIki 2026 m. gruodžio 5 d. pranešiau apie 3 laisvus laikus. Jei dar neužsiregistravote – galite stebėti toliau.",
+    );
+  });
+});
+
+describe("/dev/age", () => {
+  const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+  const get = (path: string, devMode?: string) => worker.fetch!(new Request("https://x" + path) as any, { ...env, DEV_MODE: devMode }, ctx);
+
+  it("sets until_date to yesterday in Vilnius so the next run expires the watch", async () => {
+    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    const res = await get(`/dev/age?id=${id}`, "1");
+    expect(res.status).toBe(200);
+    const { until_date } = (await res.json()) as { until_date: string };
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vilnius" }).format(Date.now());
+    expect(until_date).toBe(new Date(Date.parse(today + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10));
+    expect(await row("SELECT until_date FROM watches WHERE id = ?", id)).toEqual({ until_date });
+    await run(Date.now());
+    expect(await statusOf(id)).toBe("expired");
+    expect((await get("/dev/age?id=999999", "1")).status).toBe(404);
+    expect((await get("/dev/age?id=abc", "1")).status).toBe(400);
+  });
+
+  it("does not exist unless DEV_MODE is '1'", async () => {
+    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    for (const mode of [undefined, "0", "true"]) expect((await get(`/dev/age?id=${id}`, mode)).status).toBe(404);
+    expect(await row("SELECT until_date FROM watches WHERE id = ?", id)).toEqual({ until_date: null });
   });
 });

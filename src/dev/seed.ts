@@ -1,5 +1,13 @@
 import { queryKey, type WatchCriteria } from "../check/criteria";
+import { DAY_MS, vilniusDate } from "../check/time";
 import { createWatch, ensureUser } from "../db/watches";
+
+/** DEV_MODE only: sets a watch's until_date to yesterday (Vilnius) so the next scheduled run expires it. */
+export async function ageWatch(db: D1Database, id: number, now = Date.now()): Promise<string | null> {
+  const yesterday = new Date(Date.parse(vilniusDate(now) + "T00:00:00Z") - DAY_MS).toISOString().slice(0, 10);
+  const result = await db.prepare(`UPDATE watches SET until_date = ?1 WHERE id = ?2 AND status IN ('active', 'paused')`).bind(yesterday, id).run();
+  return result.meta.changes > 0 ? yesterday : null;
+}
 
 const KAUNAS_CITY = 6;
 const KAUNO_KLINIKOS = 1000097423;
