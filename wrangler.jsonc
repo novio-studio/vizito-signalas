@@ -3,12 +3,19 @@
   "name": "vizito-signalas",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-20",
-  "workers_dev": true,
+  // No *.workers.dev subdomain and no preview URLs: they could reveal the account name.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "vizitosignalas.novio.studio", "custom_domain": true }],
   "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
+  // Production has no vars: DEV_MODE lives only in .dev.vars, so every /dev/* route is a 404 here.
+  // Secrets (TELEGRAM_BOT_TOKEN, ADMIN_CHAT_ID, TELEGRAM_WEBHOOK_SECRET) are set by `npm run setup:prod`.
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "vizito-signalas",
+      "database_id": "b2129813-1d8f-4b01-8fa3-e8e0d35f64e7",
       "migrations_dir": "migrations"
     }
   ]

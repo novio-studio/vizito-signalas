@@ -52,21 +52,61 @@ export const BOT_DESCRIPTION =
 
 export type ProfileResult = { ok: true } | { ok: false; error: string };
 
+/** One Bot API call of the bot setup (webhook, command menus, profile). Shared by /dev/setup-webhook and scripts/setup-prod.mjs. */
+export interface SetupStep {
+  name: string;
+  method: string;
+  body: Record<string, unknown>;
+}
+
+/** setWebhook plus the command menus (default scope, and the admin chat scope when adminChatId is given). */
+export function webhookSteps(webhookUrl: string, secret: string, adminChatId: number | null, dropPendingUpdates = false): SetupStep[] {
+  const steps: SetupStep[] = [
+    {
+      name: "setWebhook",
+      method: "setWebhook",
+      body: {
+        url: webhookUrl,
+        secret_token: secret,
+        allowed_updates: ["message", "callback_query"],
+        ...(dropPendingUpdates && { drop_pending_updates: true }),
+      },
+    },
+    { name: "setMyCommands (default)", method: "setMyCommands", body: { commands: USER_COMMANDS, scope: { type: "default" } } },
+  ];
+  if (adminChatId !== null) {
+    steps.push({
+      name: "setMyCommands (admin)",
+      method: "setMyCommands",
+      body: { commands: [...USER_COMMANDS, ...ADMIN_EXTRA], scope: { type: "chat", chat_id: adminChatId } },
+    });
+  }
+  return steps;
+}
+
+/** The bot's short description and description (default language). */
+export function profileSteps(): SetupStep[] {
+  return [
+    { name: "setMyShortDescription", method: "setMyShortDescription", body: { short_description: BOT_SHORT_DESCRIPTION } },
+    { name: "setMyDescription", method: "setMyDescription", body: { description: BOT_DESCRIPTION } },
+  ];
+}
+
+/** Runs one step; a Telegram failure becomes { ok: false } (other errors propagate). */
+export async function runStep(api: BotApi, step: SetupStep): Promise<ProfileResult> {
+  try {
+    await api.call(step.method, step.body);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof TelegramError) return { ok: false, error: error.message };
+    throw error;
+  }
+}
+
 /** Sets the bot's short description and description (default language). Each call is reported separately. */
 export async function applyBotProfile(api: BotApi): Promise<{ shortDescription: ProfileResult; description: ProfileResult }> {
-  const attempt = async (method: string, body: Record<string, unknown>): Promise<ProfileResult> => {
-    try {
-      await api.call(method, body);
-      return { ok: true };
-    } catch (error) {
-      if (error instanceof TelegramError) return { ok: false, error: error.message };
-      throw error;
-    }
-  };
-  return {
-    shortDescription: await attempt("setMyShortDescription", { short_description: BOT_SHORT_DESCRIPTION }),
-    description: await attempt("setMyDescription", { description: BOT_DESCRIPTION }),
-  };
+  const [shortDescription, description] = profileSteps();
+  return { shortDescription: await runStep(api, shortDescription!), description: await runStep(api, description!) };
 }
 
 /** DEV_MODE helper: points the bot's webhook at `<baseUrl>/telegram/webhook`, registers the command menus and sets the bot profile. */
@@ -86,21 +126,16 @@ export async function setupWebhook(env: Env, baseUrl: string | null, fetchFn: ty
   const api = new BotApi(fetchFn, env.TELEGRAM_BOT_TOKEN);
   const webhookUrl = new URL(WEBHOOK_PATH, base.origin).href;
   const adminChatId = Number(env.ADMIN_CHAT_ID);
-  try {
-    await api.call("setWebhook", { url: webhookUrl, secret_token: secret, allowed_updates: ["message", "callback_query"] });
-    await api.call("setMyCommands", { commands: USER_COMMANDS, scope: { type: "default" } });
-    if (Number.isSafeInteger(adminChatId) && env.ADMIN_CHAT_ID) {
-      await api.call("setMyCommands", { commands: [...USER_COMMANDS, ...ADMIN_EXTRA], scope: { type: "chat", chat_id: adminChatId } });
-    }
-  } catch (error) {
-    if (error instanceof TelegramError) return Response.json({ error: error.message }, { status: 502 });
-    throw error;
+  const hasAdmin = Number.isSafeInteger(adminChatId) && Boolean(env.ADMIN_CHAT_ID);
+  for (const step of webhookSteps(webhookUrl, secret, hasAdmin ? adminChatId : null)) {
+    const result = await runStep(api, step);
+    if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
   }
   const profile = await applyBotProfile(api);
   return Response.json({
     ok: true,
     webhookUrl,
-    commands: { default: USER_COMMANDS.length, admin: Number.isSafeInteger(adminChatId) && env.ADMIN_CHAT_ID ? USER_COMMANDS.length + ADMIN_EXTRA.length : null },
+    commands: { default: USER_COMMANDS.length, admin: hasAdmin ? USER_COMMANDS.length + ADMIN_EXTRA.length : null },
     profile,
   });
 }

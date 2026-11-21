@@ -6,10 +6,11 @@
     "push": "node scripts/git-bot.mjs push -u origin main",
     "pull": "node scripts/git-bot.mjs pull origin main",
     "probe": "tsx scripts/probe.ts",
-    "dev": "wrangler dev --remote",
+    "dev": "wrangler dev --local",
     "typecheck": "tsc",
     "test": "vitest run",
-    "capacity": "vitest run test/capacity.test.ts --silent=false"
+    "capacity": "vitest run test/capacity.test.ts --silent=false",
+    "setup:prod": "tsx scripts/setup-prod.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261120.1",
