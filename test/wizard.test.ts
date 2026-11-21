@@ -3,10 +3,12 @@ import { queryKey, type WatchCriteria } from "../src/check/criteria";
 import { MAX_CALENDAR_GROUPS, runChecks } from "../src/check/run";
 import { handleUpdate, type Update } from "../src/bot/handler";
 import * as texts from "../src/bot/texts";
-import { CANCELLED_TEXT, EXPIRED_TEXT, LOADING_SAVE, LOADING_SEARCH, LOADING_SLOTS, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
+import { CANCELLED_TEXT, DOCTOR_NO_SLOTS, DOCTOR_NOT_FOUND, DOCTORS_UNAVAILABLE, EXPIRED_TEXT, LOADING_SAVE, LOADING_SEARCH, LOADING_SLOTS, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { maybeRefreshInstitutions } from "../src/ipr/refresh";
+import { IprClient } from "../src/ipr/client";
+import { getSpecialists, parseSpecialists, stripInstitution } from "../src/ipr/specialists";
 import { createTestDb } from "./d1";
 
 const NOW = Date.parse("2026-11-21T12:00:00+02:00");
@@ -29,6 +31,7 @@ class FakeNet {
   nextMessageId = 100;
   summary: SummaryRow[] = [];
   iprDown = false;
+  specialists: { id: number; fullName: string; spcAsmVardas: string; spcAsmPavarde: string; institution: { istgId: number } }[] = [];
 
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -74,6 +77,10 @@ class FakeNet {
             { istgId: 777, istgPavadinimas: "Santaros klinikos filialas", nameExt: "Santaros klinikos filialas, Vilnius, X g. 1", municipalityId: 66 },
           ],
         });
+      case "/api/searchesNew/specialists": {
+        const org = url.searchParams.get("organizationId");
+        return Response.json({ data: this.specialists.filter((x) => String(x.institution.istgId) === org), links: {}, meta: {} });
+      }
       case "/api/searches/appointments/times":
         return Response.json({
           data: this.summary.map((s) => ({
@@ -640,5 +647,225 @@ describe("wizard loading feedback", () => {
     expect(calls[0]![0]).toBe("answerCallbackQuery");
     expect(calls[1]).toEqual(["editMessageText", "<b>➕ Naujas stebėjimas</b> · 6 žingsnis iš 6\n\n" + LOADING_SAVE]);
     expect(calls[2]![1]).toContain("Stebiu!");
+  });
+});
+
+describe("watch a specific doctor", () => {
+  const KK_NAME = "Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos";
+  const doc = (id: number, first: string, last: string, org = KK) => ({
+    id,
+    fullName: `${first} ${last}(${KK_NAME})`,
+    spcAsmVardas: first,
+    spcAsmPavarde: `${last}(${KK_NAME})`,
+    institution: { istgId: org },
+  });
+  const JONAITIS = 9000000001;
+
+  beforeEach(() => {
+    net.specialists = [
+      doc(JONAITIS, "JONAS", "JONAITIS"),
+      doc(2, "JONAS", "PETRAITIS"),
+      doc(3, "ONA", "ŠIMKUTĖ-PETRAITIENĖ"),
+      doc(4, "ŽYGIMANTAS", "ŪSAS"),
+      doc(5, "PETRAS", "KITAS", 555),
+    ];
+    net.summary = [];
+  });
+
+  async function toDoctorStep(child = false) {
+    await start();
+    await press(child ? "w:who:c" : "w:who:a");
+    await press("w:spd");
+    await press("w:mu:6");
+    await say("klinikos");
+    wizardMessageId = (await state())!.message_id;
+    await press("w:di:" + KK);
+  }
+
+  const doctorButtons = () => buttons(net.last).filter((b) => b.callback_data.startsWith("w:dr:")).map((b) => b.text);
+  async function search(text: string) {
+    await say(text);
+    wizardMessageId = (await state())!.message_id;
+    return doctorButtons();
+  }
+
+  it("full path: specialty step button → municipality → typed institution → doctor → until → confirm → watch", async () => {
+    await start();
+    await press("w:who:a");
+    const sp = buttons(net.last).map((b) => b.text);
+    expect(sp.slice(-4)).toEqual(["🔎 Kitas gydytojas", "👨‍⚕️ Ieškoti pagal gydytojo pavardę", "⬅️ Atgal", "✖️ Atšaukti"]);
+    expect(buttonFor(net.last, "👨‍⚕️ Ieškoti pagal gydytojo pavardę")!.callback_data).toBe("w:spd");
+
+    await press("w:spd");
+    expect(net.last.text).toContain("Kuriame mieste");
+    expect(net.last.text).toContain("3 žingsnis iš 7");
+    await press("w:mu:6");
+    expect(net.ipr("/api/searches/appointments/times")).toHaveLength(0);
+    expect(net.last.text).toContain("Parašykite gydymo įstaigos pavadinimą ar jo dalį");
+    expect(net.last.text).toContain("4 žingsnis iš 7");
+
+    await say("klinikos");
+    wizardMessageId = (await state())!.message_id;
+    expect(buttonFor(net.last, /^Kauno klinikos/)!.callback_data).toBe("w:di:" + KK);
+    expect(buttons(net.last).filter((b) => b.callback_data.startsWith("w:di:")).length).toBeLessThanOrEqual(8);
+    await press("w:di:" + KK);
+    expect(net.last.text).toContain("Parašykite gydytojo pavardę ar jos dalį");
+    expect(net.last.text).toContain("5 žingsnis iš 7");
+    expect(net.ipr("/api/searchesNew/specialists")).toHaveLength(0); // fetched only when a name is typed
+
+    expect(await search("jonai")).toEqual(["Jonas Jonaitis"]);
+    expect(buttonFor(net.last, "Jonas Jonaitis")!.callback_data).toBe(`w:dr:${JONAITIS}`);
+    await press(`w:dr:${JONAITIS}`);
+    expect(net.last.text).toContain("Iki kada");
+    expect(net.last.text).toContain("6 žingsnis iš 7");
+    await press("w:back");
+    expect(net.last.text).toContain("Parašykite gydytojo pavardę");
+    await search("Jonaitis");
+    await press(`w:dr:${JONAITIS}`);
+    await press("w:un:any");
+    expect(net.last.text).toContain("7 žingsnis iš 7");
+    expect(net.last.text).toContain("👨‍⚕️ Gydytojas: Jonas Jonaitis");
+    expect(net.last.text).toContain("🏥 Įstaiga: Kauno klinikos");
+    expect(net.last.text).toContain("👤 Kam: suaugusiam");
+
+    net.summary = [{ org: KK, name: KK_NAME, service: "Urologija", serviceId: 21, earliest: lt("2026-12-03T08:15") }];
+    await press("w:ok");
+    const summary = net.ipr("/api/searches/appointments/times");
+    expect(summary).toHaveLength(1);
+    expect(Object.fromEntries(summary[0]!.url.searchParams)).toMatchObject({ specialistId: String(JONAITIS), organizationId: String(KK), municipalityId: "6" });
+    const watch = await row<{ criteria_json: string; query_key: string; until_date: string | null }>("SELECT criteria_json, query_key, until_date FROM watches");
+    const criteria = JSON.parse(watch!.criteria_json) as WatchCriteria;
+    expect(criteria).toEqual({
+      municipalityId: 6,
+      organizationId: KK,
+      specialistId: JONAITIS,
+      paymentType: 0,
+      referralNeedType: 0,
+      label: "Jonas Jonaitis",
+      organizationName: KK_NAME,
+      municipalityName: "Kauno m.",
+    });
+    expect(watch!.query_key).toBe(await queryKey(criteria));
+    expect(watch!.until_date).toBeNull();
+    expect(net.tg("editMessageText").pop().text).toContain("Šiuo metu artimiausias laikas – 2026 m. gruodžio 3 d. 08:15.");
+    expect(texts.watchLabel({ id: 1, criteria_json: watch!.criteria_json })).toBe("Jonas Jonaitis · Kauno klinikos");
+  });
+
+  it("institution search only lists institutions of the chosen municipality", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:spd");
+    await press("w:mu:6");
+    await say("santaros");
+    wizardMessageId = (await state())!.message_id;
+    expect(net.last.text).toContain(NOTHING_FOUND);
+    await say("zaliakalnio");
+    expect(buttons(net.last).filter((b) => b.callback_data.startsWith("w:di:")).map((b) => b.text)).toEqual([
+      "Žaliakalnio poliklinika · Savanorių pr. 1",
+      "Žaliakalnio poliklinika · Kovo 11-osios g. 5",
+    ]);
+  });
+
+  it("doctor search: start of first name or surname, any case, no diacritics needed; friendly retry when none", async () => {
+    await toDoctorStep();
+    expect(await search("jon")).toEqual(["Jonas Petraitis", "Jonas Jonaitis"]);
+    expect(await search("SIMK")).toEqual(["Ona Šimkutė-Petraitienė"]);
+    expect(await search("petr")).toEqual(["Jonas Petraitis", "Ona Šimkutė-Petraitienė"]);
+    expect(await search("usas")).toEqual(["Žygimantas Ūsas"]);
+    expect(await search("jonas jonai")).toEqual(["Jonas Jonaitis"]);
+    expect(await search("aitis")).toEqual([]); // not the start of a name
+    expect(net.last.text).toContain(DOCTOR_NOT_FOUND);
+    expect(await search("kitas")).toEqual([]); // a doctor of another institution
+    // One /specialists call for all these searches, always for the chosen institution.
+    const calls = net.ipr("/api/searchesNew/specialists");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url.searchParams.get("organizationId")).toBe(String(KK));
+  });
+
+  it("caches a compact [{id, name}] list per institution for 24 h", async () => {
+    await toDoctorStep();
+    await search("jon");
+    const cached = await row<{ json: string }>("SELECT json FROM ref_cache WHERE key = ?", `specialists:${KK}`);
+    const list = JSON.parse(cached!.json);
+    expect(list).toContainEqual({ id: JONAITIS, name: "Jonas Jonaitis" });
+    expect(list.every((x: object) => Object.keys(x).join() === "id,name")).toBe(true);
+    expect(cached!.json).not.toContain("(");
+    await search("jonai");
+    expect(net.ipr("/api/searchesNew/specialists")).toHaveLength(1);
+
+    clock = NOW + 25 * 3600_000;
+    await press("w:x");
+    await toDoctorStep();
+    await search("jonai");
+    expect(net.ipr("/api/searchesNew/specialists")).toHaveLength(2);
+
+    net.iprDown = true; // stale copy still answers
+    await row("UPDATE ref_cache SET fetched_at = 0 WHERE key = ?", `specialists:${KK}`);
+    expect(await search("jonai")).toEqual(["Jonas Jonaitis"]);
+  });
+
+  it("no free times: the watch is still created and says so; adult does not count children's services", async () => {
+    net.summary = [{ org: KK, name: KK_NAME, service: "Urologija (vaikams)", serviceId: 22, earliest: lt("2026-12-01T09:00") }];
+    await toDoctorStep();
+    await search("jonai");
+    await press(`w:dr:${JONAITIS}`);
+    await press("w:un:any");
+    await press("w:ok");
+    expect(net.tg("editMessageText").pop().text).toBe(`✅ <b>Stebiu!</b>\n${DOCTOR_NO_SLOTS}`);
+    expect(net.tg("sendMessage").pop().reply_markup).toEqual(texts.MENU);
+    const watch = await row<{ criteria_json: string; status: string }>("SELECT criteria_json, status FROM watches");
+    expect(watch!.status).toBe("active");
+    expect(JSON.parse(watch!.criteria_json).includeChildren).toBeUndefined();
+  });
+
+  it("child: children's services of this doctor are kept", async () => {
+    net.summary = [{ org: KK, name: KK_NAME, service: "Urologija (vaikams)", serviceId: 22, earliest: lt("2026-12-01T09:00") }];
+    await toDoctorStep(true);
+    await search("jonai");
+    await press(`w:dr:${JONAITIS}`);
+    await press("w:un:any");
+    expect(net.last.text).toContain("👤 Kam: vaikui");
+    await press("w:ok");
+    expect(net.tg("editMessageText").pop().text).toContain("Šiuo metu artimiausias laikas – 2026 m. gruodžio 1 d. 09:00.");
+    const criteria = JSON.parse((await row<{ criteria_json: string }>("SELECT criteria_json FROM watches"))!.criteria_json);
+    expect(criteria).toMatchObject({ includeChildren: true, specialistId: JONAITIS, label: "Jonas Jonaitis" });
+  });
+
+  it("e.sveikata down while searching: friendly notice, no crash", async () => {
+    await toDoctorStep();
+    net.iprDown = true;
+    expect(await search("jonai")).toEqual([]);
+    expect(net.last.text).toContain(DOCTORS_UNAVAILABLE);
+  });
+
+  it("never requests /specialists without an organizationId", async () => {
+    const fetchSpy: typeof fetch = async (input, init) => net.fetch(input, init);
+    await expect(getSpecialists(db, fetchSpy, NaN, NOW)).rejects.toThrow(RangeError);
+    await expect(getSpecialists(db, fetchSpy, 0, NOW)).rejects.toThrow(RangeError);
+    await expect(new IprClient({ fetch: fetchSpy }).getJson("searchesNew/specialists", {})).rejects.toThrow(RangeError);
+    expect(net.ipr("/api/searchesNew/specialists")).toHaveLength(0);
+    await toDoctorStep();
+    await search("jon");
+    await search("ona");
+    expect(net.ipr("/api/searchesNew/specialists").every((c) => /^\d+$/.test(c.url.searchParams.get("organizationId") ?? ""))).toBe(true);
+  });
+
+  it("parseSpecialists strips the institution in parentheses and title-cases", () => {
+    const parsed = parseSpecialists(
+      {
+        data: [
+          doc(JONAITIS, "JONAS", "JONAITIS"),
+          doc(JONAITIS, "JONAS", "JONAITIS"), // repeated row
+          { id: 9, fullName: "RŪTA JANKAUSKIENĖ (Kauno klinikos)", institution: { istgId: KK } }, // no split fields
+          { id: "bad", fullName: "X" },
+        ],
+      },
+      KK,
+    );
+    expect(parsed).toEqual([
+      { id: JONAITIS, name: "Jonas Jonaitis" },
+      { id: 9, name: "Rūta Jankauskienė" },
+    ]);
+    expect(stripInstitution("JONAS JONAITIS(Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos)")).toBe("JONAS JONAITIS");
   });
 });

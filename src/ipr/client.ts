@@ -88,6 +88,8 @@ export class IprClient {
   }
 
   async getJson(path: string, query: Query): Promise<JsonResult<unknown>> {
+    // The unfiltered specialists list is ~18 MB: never request it.
+    if (path === "searchesNew/specialists" && !query.organizationId) throw new RangeError("specialists need an organizationId");
     const url = new URL("/api/" + path, IPR_ORIGIN);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
     let response: Response;
