@@ -10,6 +10,7 @@ import {
   institutionsFresh,
   institutionsIn,
   refreshInstitutions,
+  normalize,
   searchByName,
 } from "../ipr/reference";
 import { inlineKeyboard, type BotApi, type InlineKeyboardButton, type ReplyMarkup } from "./api";
@@ -60,19 +61,35 @@ const STEP_NUMBER: Record<Step, number> = {
   confirm: 6,
 };
 
-/** Popular specialties: button text, short label for titles, profession code (verified against the professions list). */
-export const POPULAR_SPECIALTIES: { text: string; label: string; code: number }[] = [
+interface Specialty {
+  text: string;
+  label: string;
+  code: number;
+}
+
+/**
+ * Popular specialties: button text, short label for titles, profession code, and the children's
+ * profession where the professions list has one (all codes verified against /searchesNew/professions).
+ */
+export const POPULAR_SPECIALTIES: (Specialty & { child?: Specialty })[] = [
   { text: "Dermatologas (odos)", label: "Dermatologas", code: 221210 },
   { text: "Akių gydytojas (oftalmologas)", label: "Akių gydytojas", code: 221228 },
-  { text: "Kardiologas (širdies)", label: "Kardiologas", code: 221221 },
-  { text: "Endokrinologas", label: "Endokrinologas", code: 221213 },
-  { text: "Neurologas", label: "Neurologas", code: 221227 },
+  { text: "Kardiologas (širdies)", label: "Kardiologas", code: 221221, child: { text: "Vaikų kardiologas (širdies)", label: "Vaikų kardiologas", code: 221257 } },
+  { text: "Endokrinologas", label: "Endokrinologas", code: 221213, child: { text: "Vaikų endokrinologas", label: "Vaikų endokrinologas", code: 221252 } },
+  { text: "Neurologas", label: "Neurologas", code: 221227, child: { text: "Vaikų neurologas", label: "Vaikų neurologas", code: 221259 } },
   { text: "Ortopedas traumatologas", label: "Ortopedas traumatologas", code: 221248 },
   { text: "Ausų, nosies, gerklės (LOR)", label: "Ausų, nosies, gerklės gydytojas", code: 221230 },
-  { text: "Gastroenterologas", label: "Gastroenterologas", code: 221216 },
+  { text: "Gastroenterologas", label: "Gastroenterologas", code: 221216, child: { text: "Vaikų gastroenterologas", label: "Vaikų gastroenterologas", code: 221254 } },
   { text: "Urologas", label: "Urologas", code: 221249 },
   { text: "Akušeris ginekologas", label: "Akušeris ginekologas", code: 221205 },
 ];
+
+/** The popular buttons as shown for this person: children's professions where they exist. */
+export function popularFor(child: boolean | undefined): Specialty[] {
+  return POPULAR_SPECIALTIES.map((s) => (child && s.child ? s.child : s));
+}
+
+const isChildrenProfession = (friendlyName: string) => /^vaikų(\s|$)/iu.test(friendlyName);
 
 export const POPULAR_MUNICIPALITIES: { text: string; id: number }[] = [
   { text: "Vilniaus m.", id: 66 },
@@ -123,7 +140,7 @@ export interface WizardCtx {
 export const EXPIRED_TEXT = "⌛ Šis pasirinkimas nebegalioja. Pradėkite iš naujo – spauskite „➕ Naujas stebėjimas“ meniu apačioje.";
 export const CANCELLED_TEXT = "Gerai, atšaukiau. Naujo stebėjimo nekūriau.";
 export const NOTHING_FOUND = "Nieko neradau, pabandykite kitaip.";
-const DATE_HELP = "Pavyzdžiui: <i>15.12</i> arba <i>2027-03-15</i>.";
+const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>gruodžio 15</i>.";
 
 // ---------- state ----------
 
@@ -192,6 +209,28 @@ export function buttonName(name: string, max = 34): string {
   return short.length > max ? short.slice(0, max - 1).trimEnd() + "…" : short;
 }
 
+/** "Kauno miesto poliklinika · Šilainių pl. 18" when a disambiguator is known. */
+function orgLabel(name: string, street?: string): string {
+  return street ? `${buttonName(name, 24)} · ${buttonName(street, 22)}` : buttonName(name, 28);
+}
+
+/** Telegram buttons must never look the same: later repeats get " (2)", " (3)", … */
+export function uniqueTexts(texts: string[]): string[] {
+  const seen = new Map<string, number>();
+  return texts.map((t) => {
+    const n = (seen.get(t) ?? 0) + 1;
+    seen.set(t, n);
+    return n === 1 ? t : `${t} (${n})`;
+  });
+}
+
+/** "Kaunas, Šilainių pl. 18" → "Šilainių pl. 18" (the part after the city); the whole address if there is no street. */
+function streetOf(address: string | null | undefined): string | undefined {
+  if (!address) return undefined;
+  const rest = address.split(",").slice(1).join(",").trim();
+  return rest || address.trim() || undefined;
+}
+
 /** "Gydytojas vaikų kardiologas" → "Vaikų kardiologas". */
 export function friendlyProfession(name: string): string {
   const stripped = name.replace(/^Gydytojas,?\s+(?=\S)/u, "").replace(/\s+/g, " ").trim();
@@ -219,22 +258,59 @@ function validDate(y: number, m: number, d: number): string | null {
   return date.toISOString().slice(0, 10);
 }
 
+/** Month names (genitive and nominative), lower case, no diacritics. */
+const MONTH_NAMES: string[][] = [
+  ["sausio", "sausis"],
+  ["vasario", "vasaris"],
+  ["kovo", "kovas"],
+  ["balandzio", "balandis"],
+  ["geguzes", "geguze"],
+  ["birzelio", "birzelis"],
+  ["liepos", "liepa"],
+  ["rugpjucio", "rugpjutis"],
+  ["rugsejo", "rugsejis"],
+  ["spalio", "spalis"],
+  ["lapkricio", "lapkritis"],
+  ["gruodzio", "gruodis"],
+];
+
+/** 1–12 for a month word or a clear abbreviation of one ("gruod.", "Gruodžio", "gruodzio"); null otherwise. */
+function monthFromWord(word: string): number | null {
+  const w = normalize(word).replace(/\.+$/, "");
+  if (w.length < 3) return null;
+  const hits = MONTH_NAMES.flatMap((forms, i) => (forms.some((f) => f.startsWith(w)) ? [i + 1] : []));
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 /**
- * Reads "2027-03-15", "12-15", "15.12", "15.12.2026", "15 12" (also with "/").
+ * Reads year-month-day dates the way Lithuanians write them: "2027-03-15", "2026.12.15", "2026 12 15",
+ * "12-15", "12.15", "gruodžio 15", "gruodžio 15 d.", "2026 m. gruodžio 15 d." (any case, with or without
+ * diacritics). Day-first ("15.12", "15.12.2026") only when the first number cannot be a month (> 12).
  * Without a year, a date already past this year means next year. `today` is YYYY-MM-DD.
  */
 export function parseUntilDate(input: string, today: string): { date: string } | { error: "invalid" | "past" } {
-  const text = input.trim().replace(/\s+/g, " ").replace(/\.$/, "");
+  const text = normalize(input).replace(/\.+$/, "");
   const year = Number(today.slice(0, 4));
   let m: RegExpExecArray | null;
   let parts: { y: number | null; m: number; d: number } | null = null;
-  if ((m = /^(\d{4})[-./ ](\d{1,2})[-./ ](\d{1,2})$/.exec(text))) parts = { y: +m[1]!, m: +m[2]!, d: +m[3]! };
-  else if ((m = /^(\d{1,2})-(\d{1,2})$/.exec(text))) parts = { y: null, m: +m[1]!, d: +m[2]! };
-  else if ((m = /^(\d{1,2})[./ ](\d{1,2})(?:[./ ](\d{4}))?$/.exec(text))) parts = { y: m[3] ? +m[3] : null, m: +m[2]!, d: +m[1]! };
+  if ((m = /^(\d{4})\s*[-./ ]\s*(\d{1,2})\s*[-./ ]\s*(\d{1,2})$/.exec(text))) {
+    parts = { y: +m[1]!, m: +m[2]!, d: +m[3]! };
+  } else if ((m = /^(\d{1,2})\s*[-./ ]\s*(\d{1,2})\s*[-./ ]\s*(\d{4})$/.exec(text))) {
+    if (+m[1]! > 12) parts = { y: +m[3]!, m: +m[2]!, d: +m[1]! };
+  } else if ((m = /^(\d{1,2})\s*[-./ ]\s*(\d{1,2})$/.exec(text))) {
+    const [a, b] = [+m[1]!, +m[2]!];
+    parts = a > 12 ? { y: null, m: b, d: a } : { y: null, m: a, d: b };
+  } else if ((m = /^(?:(\d{4})\s*(?:m\.?)?\s+)?([a-z]+\.?)\s*(\d{1,2})(?:\s*d)?$/.exec(text))) {
+    const month = monthFromWord(m[2]!);
+    if (month !== null) parts = { y: m[1] ? +m[1] : null, m: month, d: +m[3]! };
+  } else if ((m = /^(\d{1,2})(?:\s*d\.?)?\s+([a-z]+)$/.exec(text))) {
+    const month = monthFromWord(m[2]!);
+    if (month !== null) parts = { y: null, m: month, d: +m[1]! };
+  }
   if (!parts) return { error: "invalid" };
 
   let date = validDate(parts.y ?? year, parts.m, parts.d);
-  if (date === null && parts.y === null) date = validDate(year + 1, parts.m, parts.d); // 29.02 of a leap year
+  if (date === null && parts.y === null) date = validDate(year + 1, parts.m, parts.d); // 02-29 of a leap year
   if (date === null) return { error: "invalid" };
   if (date < today) {
     if (parts.y !== null) return { error: "past" };
@@ -257,8 +333,9 @@ function placeLine(data: WizardData): string {
   return `${escapeHtml(data.specialtyLabel ?? "")}, ${escapeHtml(data.municipalityName ?? "")}`;
 }
 
+/** Value for the "Iki:" line, always in words: "2026 m. gruodžio 15 d." or "bet kada". */
 function untilText(data: WizardData): string {
-  return data.untilDate ? `iki ${longIsoDate(data.untilDate)}` : "bet kada";
+  return data.untilDate ? longIsoDate(data.untilDate) : "bet kada";
 }
 
 function render(step: Step, data: WizardData): { text: string; markup: ReplyMarkup } {
@@ -275,7 +352,7 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
 
     case "specialty":
       body = "Pas kokį gydytoją norite patekti?\n\nJei reikiamo nėra sąraše, spauskite „🔎 Kitas gydytojas“.";
-      for (const s of POPULAR_SPECIALTIES) rows.push([btn(s.text, `w:sp:${s.code}`)]);
+      for (const s of popularFor(data.child)) rows.push([btn(s.text, `w:sp:${s.code}`)]);
       rows.push([btn("🔎 Kitas gydytojas", "w:sps")]);
       break;
 
@@ -309,10 +386,10 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
         const page = Math.min(Math.max(data.page ?? 0, 0), pages - 1);
         body = `${placeLine(data)}\n\nKurioje gydymo įstaigoje?\nPrie kiekvienos parašytas artimiausias laisvas laikas.`;
         if (pages > 1) body += `\n\nPuslapis ${page + 1} iš ${pages}.`;
-        for (const [id, name, earliest, street] of orgs.slice(page * INSTITUTIONS_PER_PAGE, (page + 1) * INSTITUTIONS_PER_PAGE)) {
-          const label = street ? `${buttonName(name, 24)} (${buttonName(street, 20)})` : buttonName(name, 28);
-          rows.push([btn(`${label} · nuo ${shortDay(earliest)}`, `w:in:${id}`)]);
-        }
+        const texts = uniqueTexts(orgs.map(([, name, earliest, street]) => `${orgLabel(name, street)} · nuo ${shortDay(earliest)}`));
+        orgs.forEach(([id], i) => {
+          if (Math.floor(i / INSTITUTIONS_PER_PAGE) === page) rows.push([btn(texts[i]!, `w:in:${id}`)]);
+        });
         const pager: InlineKeyboardButton[] = [];
         if (page > 0) pager.push(btn("◀️ Ankstesni", `w:pg:${page - 1}`));
         if (page < pages - 1) pager.push(btn("Kiti ▶️", `w:pg:${page + 1}`));
@@ -351,7 +428,8 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
       break;
   }
   if (data.notice) body += `\n\n⚠️ ${data.notice}`;
-  rows.push(NAV);
+  // Step 1 has nothing to go back to.
+  rows.push(step === "who" ? [NAV[1]!] : NAV);
   return { text: header(step) + body, markup: inlineKeyboard(rows) };
 }
 
@@ -399,9 +477,14 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
         professions = await getProfessions(w.db, w.fetch, w.now);
       } catch (error) {
         if (!(error instanceof IprError)) throw error;
-        professions = POPULAR_SPECIALTIES.map((s) => ({ code: s.code, name: s.text }));
+        professions = POPULAR_SPECIALTIES.flatMap((s) => [s, ...(s.child ? [s.child] : [])]).map((s) => ({ code: s.code, name: s.label }));
       }
-      data.found = searchByName(professions, text, (p) => p.name, SEARCH_RESULTS).map((p) => [`w:sp:${p.code}`, friendlyProfession(p.name)]);
+      // Children's professions first for a child; hidden for an adult. Each button carries its own code.
+      const matches = searchByName(professions, text, (p) => p.name).map((p) => ({ code: p.code, text: friendlyProfession(p.name) }));
+      const ordered = data.child
+        ? [...matches.filter((p) => isChildrenProfession(p.text)), ...matches.filter((p) => !isChildrenProfession(p.text))]
+        : matches.filter((p) => !isChildrenProfession(p.text));
+      data.found = ordered.slice(0, SEARCH_RESULTS).map((p) => [`w:sp:${p.code}`, p.text]);
       break;
     }
     case "municipality_search": {
@@ -426,10 +509,8 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
         }
       }
       const matches = searchByName(institutions, text, (i) => `${i.name} ${i.address ?? ""}`, SEARCH_RESULTS);
-      data.found = matches.map((i) => {
-        const street = i.address?.split(",").slice(1).join(",").trim() || i.address || "";
-        return [`w:in:${i.id}`, street ? `${buttonName(i.name, 26)} (${street.slice(0, 24)})` : buttonName(i.name)];
-      });
+      const texts = uniqueTexts(matches.map((i) => orgLabel(i.name, streetOf(i.address))));
+      data.found = matches.map((i, k) => [`w:in:${i.id}`, texts[k]!]);
       break;
     }
     case "until_date": {
@@ -466,22 +547,39 @@ async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
       if (!prev || g.earliestTime < prev[2]) byOrg.set(id, [id, String(g.organizationName ?? prev?.[1] ?? id), g.earliestTime]);
     }
     data.orgs = [...byOrg.values()].sort((a, b) => a[2] - b[2]);
-    await disambiguate(w.db, data.orgs);
+    await disambiguate(w, data.orgs);
   } catch (error) {
     if (!(error instanceof IprError)) throw error;
     data.orgsError = true;
   }
 }
 
-/** Same name twice (one chain, several branches): append the street from the institutions table. */
-async function disambiguate(db: D1Database, orgs: Org[]): Promise<void> {
-  const counts = new Map<string, number>();
-  for (const [, name] of orgs) counts.set(buttonName(name, 28), (counts.get(buttonName(name, 28)) ?? 0) + 1);
+/**
+ * Several entries with the same short name (one chain, several branches): add the street from the
+ * institutions table (the full address if the streets also match). Fills an empty table on demand.
+ * Any texts still equal get numbered when rendered (uniqueTexts).
+ */
+async function disambiguate(w: WizardCtx, orgs: Org[]): Promise<void> {
+  const groups = new Map<string, Org[]>();
   for (const org of orgs) {
-    if ((counts.get(buttonName(org[1], 28)) ?? 0) < 2) continue;
-    const inst = await getInstitution(db, org[0]);
-    const street = inst?.address?.split(",").slice(1).join(",").trim();
-    if (street) org[3] = street;
+    const key = buttonName(org[1], 28);
+    groups.set(key, [...(groups.get(key) ?? []), org]);
+  }
+  const repeated = [...groups.values()].filter((g) => g.length > 1);
+  if (repeated.length === 0) return;
+  if (!(await w.db.prepare(`SELECT 1 AS x FROM institutions LIMIT 1`).first())) {
+    await refreshInstitutions(w.db, w.fetch, w.now).catch((error) => {
+      if (!(error instanceof IprError)) throw error;
+    });
+  }
+  for (const group of repeated) {
+    const addresses = await Promise.all(group.map(async (org) => (await getInstitution(w.db, org[0]))?.address ?? null));
+    const streets = addresses.map(streetOf);
+    const streetsDiffer = new Set(streets).size === streets.length;
+    group.forEach((org, i) => {
+      const extra = streetsDiffer ? streets[i] : (addresses[i] ?? undefined);
+      if (extra) org[3] = extra;
+    });
   }
 }
 
@@ -526,8 +624,9 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
     case "sp": {
       if (state.step !== "specialty" && state.step !== "specialty_search") return;
       const code = Number(arg);
-      const popular = POPULAR_SPECIALTIES.find((s) => s.code === code);
-      let label = popular?.label;
+      // From search results: exactly the profession whose button was pressed, with the name shown on it.
+      const fromSearch = state.step === "specialty_search" ? state.data.found?.find(([value]) => value === data)?.[1] : undefined;
+      let label = fromSearch ?? popularFor(d.child).find((s) => s.code === code)?.label;
       if (!label) {
         const professions = await getProfessions(w.db, w.fetch, w.now).catch(() => []);
         const p = professions.find((x) => x.code === code);
@@ -615,7 +714,7 @@ export function criteriaFromWizard(d: WizardData): WatchCriteria {
     professionCode: d.professionCode!,
     paymentType: 0,
     referralNeedType: 0,
-    label: d.specialtyLabel + (d.child ? " (vaikui)" : ""),
+    label: d.specialtyLabel + (d.child && !isChildrenProfession(d.specialtyLabel ?? "") ? " (vaikui)" : ""),
     municipalityName: d.municipalityName,
   };
   if (d.organizationId != null) {

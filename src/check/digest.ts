@@ -67,10 +67,19 @@ function surname(doctor: string | null): string {
   return parts[parts.length - 1]!;
 }
 
-/** Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time. */
-export function digestMessage(slots: DigestSlot[], label: string): { text: string; buttons: InlineButton[] } {
+/**
+ * Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time.
+ * `anyInstitution`: the watch covers a whole municipality, so the header names the place and every slot its institution.
+ */
+export function digestMessage(
+  slots: DigestSlot[],
+  label: string,
+  anyInstitution?: { place: string | null },
+): { text: string; buttons: InlineButton[] } {
   const orgs = [...new Set(slots.map((s) => s.organization).filter((o): o is string => !!o).map(shortOrganization))];
-  const header = watchTitle(label, orgs.join(", "));
+  const header = anyInstitution
+    ? [label.trim(), anyInstitution.place?.trim() ?? ""].filter((s) => s !== "").join(" · ")
+    : watchTitle(label, orgs.join(", "));
 
   const lines: string[] = [];
   let currentDay = "";
@@ -86,7 +95,8 @@ export function digestMessage(slots: DigestSlot[], label: string): { text: strin
     const time = `<b>${vilniusTime(s.date)}</b>`;
     lines.push(s.doctor ? `${time} – ${escapeHtml(s.doctor)}` : time);
     const tags = (s.referralRequired ? " · reikia siuntimo" : "") + (s.paid ? " · mokamas" : "");
-    lines.push(`<i>${escapeHtml(s.service)}${tags}</i>`);
+    const where = anyInstitution && s.organization ? `${shortOrganization(s.organization)} · ` : "";
+    lines.push(`<i>${escapeHtml(where + s.service)}${tags}</i>`);
   }
   const body = lines.join("\n");
 

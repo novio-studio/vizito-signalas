@@ -136,22 +136,26 @@ export function normalize(text: string): string {
   return text.toLocaleLowerCase("lt").normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim();
 }
 
+const WORD_SPLIT = /[\s,.„"“”()-]+/;
+
 /**
- * Items whose name contains every typed word (case- and diacritic-insensitive); prefix matches first.
- * Words of 5+ letters lose their last two letters so Lithuanian endings do not matter ("Utena" finds "Utenos").
+ * Items where every typed word starts some word of the name (case- and diacritic-insensitive), so
+ * "urologas" finds "Urologas" but not "Neurologas". Typed words of 5+ letters lose their last two
+ * letters so Lithuanian endings do not matter ("Utena" finds "Utenos"). Names starting with the
+ * first typed word come first, then shorter names.
  */
-export function searchByName<T>(items: T[], query: string, name: (item: T) => string, limit: number): T[] {
+export function searchByName<T>(items: T[], query: string, name: (item: T) => string, limit = Infinity): T[] {
   const words = normalize(query)
-    .split(/[\s,.„"“()-]+/)
+    .split(WORD_SPLIT)
     .filter((w) => w.length > 0)
     .map((w) => (w.length >= 5 ? w.slice(0, -2) : w));
   if (words.length === 0) return [];
   const scored: { item: T; score: number }[] = [];
   for (const item of items) {
     const n = normalize(name(item));
-    if (!words.every((w) => n.includes(w))) continue;
-    const startsWord = n.split(/[\s,.„"“()-]+/).some((part) => part.startsWith(words[0]!));
-    scored.push({ item, score: (n.startsWith(words[0]!) ? 0 : startsWord ? 1 : 2) * 1000 + n.length });
+    const parts = n.split(WORD_SPLIT);
+    if (!words.every((w) => parts.some((p) => p.startsWith(w)))) continue;
+    scored.push({ item, score: (n.startsWith(words[0]!) ? 0 : 1) * 1000 + n.length });
   }
   return scored.sort((a, b) => a.score - b.score).slice(0, limit).map((s) => s.item);
 }

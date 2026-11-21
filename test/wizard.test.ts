@@ -56,6 +56,10 @@ class FakeNet {
             { code: "221234", name: "Gydytojas psichiatras", id: 7060 },
             { code: "221260", name: "Gydytojas vaikų ir paauglių psichiatras", id: 7086 },
             { code: "221210", name: "Gydytojas dermatovenerologas", id: 7036 },
+            { code: "221249", name: "Gydytojas urologas", id: 7075 },
+            { code: "221227", name: "Gydytojas neurologas", id: 7053 },
+            { code: "221259", name: "Gydytojas vaikų neurologas", id: 7085 },
+            { code: "221226", name: "Gydytojas neurochirurgas", id: 7052 },
           ],
         });
       case "/api/searchesNew/institutions":
@@ -65,6 +69,8 @@ class FakeNet {
             { istgId: 555, istgPavadinimas: "VšĮ Šančių šeimos klinika", nameExt: "VšĮ Šančių šeimos klinika, Kaunas, Kranto g. 1", municipalityId: 6 },
             { istgId: 6568091439, istgPavadinimas: "UAB Žaliakalnio poliklinika", nameExt: "UAB Žaliakalnio poliklinika, Kaunas, Savanorių pr. 1", municipalityId: 6 },
             { istgId: 9374768178, istgPavadinimas: "UAB Žaliakalnio poliklinika", nameExt: "UAB Žaliakalnio poliklinika, Kaunas, Kovo 11-osios g. 5", municipalityId: 6 },
+            { istgId: 1359175019, istgPavadinimas: "VšĮ Kauno miesto poliklinika", nameExt: "VšĮ Kauno miesto poliklinika, Kaunas, Šilainių pl. 18", municipalityId: 6 },
+            { istgId: 1359175020, istgPavadinimas: "VšĮ Kauno miesto poliklinika", nameExt: "VšĮ Kauno miesto poliklinika, Kaunas, Pramonės pr. 31", municipalityId: 6 },
             { istgId: 777, istgPavadinimas: "Santaros klinikos filialas", nameExt: "Santaros klinikos filialas, Vilnius, X g. 1", municipalityId: 66 },
           ],
         });
@@ -146,7 +152,7 @@ describe("new watch wizard", () => {
     net.calls = [];
     await start();
     expect(net.tg("sendMessage")[0].text).toContain("Kam ieškote vizito?");
-    expect(buttons(net.tg("sendMessage")[0]).map((b) => b.text)).toEqual(["👤 Suaugusiam", "🧒 Vaikui", "⬅️ Atgal", "✖️ Atšaukti"]);
+    expect(buttons(net.tg("sendMessage")[0]).map((b) => b.text)).toEqual(["👤 Suaugusiam", "🧒 Vaikui", "✖️ Atšaukti"]);
 
     await press("w:who:a");
     expect(net.last.message_id).toBe(wizardMessageId); // edited in place
@@ -167,8 +173,8 @@ describe("new watch wizard", () => {
     expect(inst.map((b) => b.text)).toEqual([
       "Šančių šeimos klinika · nuo gruod. 2 d.",
       "Kauno klinikos · nuo gruod. 10 d.",
-      "Žaliakalnio poliklinika (Savanorių pr. 1) · nuo gruod. 20 d.",
-      "Žaliakalnio poliklinika (Kovo 11-osios g. 5) · nuo gruod. 21 d.",
+      "Žaliakalnio poliklinika · Savanorių pr. 1 · nuo gruod. 20 d.",
+      "Žaliakalnio poliklinika · Kovo 11-osios g. 5 · nuo gruod. 21 d.",
     ]);
     expect(buttonFor(net.last, "🏥 Bet kuri įstaiga")).toBeTruthy();
     expect(buttonFor(net.last, "🔎 Mano įstaigos nėra sąraše")).toBeTruthy();
@@ -180,7 +186,8 @@ describe("new watch wizard", () => {
     expect(net.last.text).toContain("🩺 Gydytojas: Dermatologas");
     expect(net.last.text).toContain("📍 Vieta: Kauno m.");
     expect(net.last.text).toContain("🏥 Įstaiga: Kauno klinikos");
-    expect(net.last.text).toContain("🗓️ Iki: iki 2026 m. gruodžio 5 d.");
+    expect(net.last.text).toContain("🗓️ Iki: 2026 m. gruodžio 5 d.");
+    expect(net.last.text).not.toMatch(/iki iki/i);
     expect(buttonFor(net.last, "✅ Pradėti stebėti")).toBeTruthy();
 
     await press("w:ok");
@@ -239,7 +246,7 @@ describe("new watch wizard", () => {
     expect(buttons(net.last).map((b) => b.callback_data)).toEqual(["w:in:any", "w:ins", "w:back", "w:x"]);
     await press("w:in:any");
     await press("w:un:3m");
-    expect(net.last.text).toContain("iki 2027 m. vasario 21 d.");
+    expect(net.last.text).toContain("🗓️ Iki: 2027 m. vasario 21 d.");
     await press("w:ok");
     expect(net.tg("editMessageText").pop().text).toContain("Laisvų laikų dabar nėra.");
   });
@@ -300,10 +307,8 @@ describe("new watch wizard", () => {
     wizardMessageId = (await state())!.message_id;
 
     await say("PSICHIATRAS");
-    expect(buttons(net.last).filter((b) => b.callback_data.startsWith("w:sp:")).map((b) => [b.text, b.callback_data])).toEqual([
-      ["Psichiatras", "w:sp:221234"],
-      ["Vaikų ir paauglių psichiatras", "w:sp:221260"],
-    ]);
+    // Adult: children's professions are hidden.
+    expect(buttons(net.last).filter((b) => b.callback_data.startsWith("w:sp:")).map((b) => [b.text, b.callback_data])).toEqual([["Psichiatras", "w:sp:221234"]]);
     wizardMessageId = (await state())!.message_id;
     await press("w:sp:221234");
 
@@ -320,7 +325,7 @@ describe("new watch wizard", () => {
     await say("sanciu");
     wizardMessageId = (await state())!.message_id;
     expect(net.ipr("/api/searchesNew/institutions")).toHaveLength(1); // empty table → refreshed on demand
-    expect(buttonFor(net.last, /^Šančių šeimos klinika \(Kranto g\. 1\)$/)!.callback_data).toBe("w:in:555");
+    expect(buttonFor(net.last, "Šančių šeimos klinika · Kranto g. 1")!.callback_data).toBe("w:in:555");
     await say("santaros"); // a Vilnius institution is not offered in Kaunas
     wizardMessageId = (await state())!.message_id;
     expect(net.last.text).toContain(NOTHING_FOUND);
@@ -334,9 +339,9 @@ describe("new watch wizard", () => {
     await say("2026-11-01");
     wizardMessageId = (await state())!.message_id;
     expect(net.last.text).toContain("Ši data jau praėjo.");
-    await say("15 12");
+    await say("Gruodzio 15 d.");
     wizardMessageId = (await state())!.message_id;
-    expect(net.last.text).toContain("🗓️ Iki: iki 2026 m. gruodžio 15 d.");
+    expect(net.last.text).toContain("🗓️ Iki: 2026 m. gruodžio 15 d.");
     await press("w:ok");
     const watch = await row<{ criteria_json: string; until_date: string }>("SELECT criteria_json, until_date FROM watches");
     expect(JSON.parse(watch!.criteria_json)).toMatchObject({ professionCode: 221234, label: "Psichiatras", organizationId: KK });
@@ -387,22 +392,37 @@ describe("parseUntilDate", () => {
   const today = "2026-11-21";
   it.each([
     ["2027-03-15", "2027-03-15"],
+    ["2026.12.15", "2027-03-15"],
+    ["2026 12 15", "2027-03-15"],
+    ["2027-03-15.", "2027-03-15"],
     ["12-15", "2027-03-15"],
-    ["15.12", "2027-03-15"],
+    ["12.15", "2027-03-15"],
+    ["12 15", "2027-03-15"],
+    ["gruodžio 15", "2027-03-15"],
+    ["Gruodžio 15 d.", "2027-03-15"],
+    ["GRUODZIO 15", "2027-03-15"],
+    ["gruod. 15", "2027-03-15"],
+    ["15 gruodžio", "2027-03-15"],
+    ["2026 m. gruodžio 15 d.", "2027-03-15"],
+    ["sausio 5", "2027-01-05"], // already past this year → next year
+    ["vasario 28", "2027-02-28"],
+    ["rugsėjo 1", "2027-09-01"],
+    ["rugpjūčio 1", "2027-08-01"],
+    ["lapkričio 21", "2026-11-21"], // today is fine
+    ["5.1", "2027-05-01"], // month first
+    ["01-05", "2027-01-05"],
+    ["15.12", "2027-03-15"], // first number > 12 → day first
     ["15 12", "2027-03-15"],
-    ["15.12.", "2027-03-15"],
     ["15.12.2026", "2027-03-15"],
-    ["5.1", "2027-01-05"], // already past this year → next year
-    ["2026-11-21", "2026-11-21"], // today is fine
-    ["21.11", "2026-11-21"],
   ])("%s → %s", (input, expected) => {
     expect(parseUntilDate(input, today)).toEqual({ date: expected });
   });
-  it.each(["", "rytoj", "2026-13-01", "31.02", "32 12", "15/12/26"])("rejects %j", (input) => {
+  it.each(["", "rytoj", "2026-13-01", "02-31", "12.32", "rug 1", "gruodzio", "05.01.2027", "15/12/26"])("rejects %j", (input) => {
     expect(parseUntilDate(input, today)).toEqual({ error: "invalid" });
   });
   it("rejects a past date with a year", () => {
     expect(parseUntilDate("2026-11-20", today)).toEqual({ error: "past" });
+    expect(parseUntilDate("2026 m. lapkričio 20 d.", today)).toEqual({ error: "past" });
   });
 });
 
@@ -431,7 +451,10 @@ describe("any-institution watch in the check flow", () => {
 
     const digest = net.tg("sendMessage")[0];
     expect(digest.chat_id).toBe(USER);
-    expect(digest.text).toContain("Dermatologas · Klinika 0, Klinika 1, Klinika 2, Klinika 3, Klinika 4");
+    expect(digest.text.split("\n").slice(0, 2)).toEqual(["🔔 Atsirado laisvų laikų", "Dermatologas · Kauno m."]);
+    expect(digest.text).toContain("🗓️ 2026 m. lapkričio 25 d., trečiadienis\n<b>08:00</b> – Ona Onaitė\n<i>Klinika 0 · Dermatovenerologija (Suaugusiems)</i>");
+    expect(digest.text).toContain("<i>Klinika 4 · Dermatovenerologija (Suaugusiems)</i>");
+    expect(digest.text).not.toContain("📅");
     expect(digest.reply_markup.inline_keyboard).toHaveLength(5);
   });
 
@@ -460,7 +483,7 @@ describe("institutions refresh", () => {
     expect(await maybeRefreshInstitutions(env, { ...light, groupsDeferred: 1 }, { fetch: net.fetch, now: NOW, log: () => {} })).toBe("busy");
     expect(await maybeRefreshInstitutions(env, { ...light, subrequests: 30 }, { fetch: net.fetch, now: NOW, log: () => {} })).toBe("busy");
     expect(await maybeRefreshInstitutions(env, light, { fetch: net.fetch, now: NOW, log: () => {} })).toBe("refreshed");
-    expect(await row("SELECT COUNT(*) AS n FROM institutions")).toEqual({ n: 5 });
+    expect(await row("SELECT COUNT(*) AS n FROM institutions")).toEqual({ n: 7 });
     expect(await row("SELECT name, address, municipality_id FROM institutions WHERE id = ?", KK)).toEqual({
       name: "Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos",
       address: "Kaunas, Eivenių g. 2",
@@ -469,7 +492,101 @@ describe("institutions refresh", () => {
     expect(await maybeRefreshInstitutions(env, light, { fetch: net.fetch, now: NOW + 23 * 3600_000, log: () => {} })).toBe("fresh");
     net.iprDown = true;
     expect(await maybeRefreshInstitutions(env, light, { fetch: net.fetch, now: NOW + 25 * 3600_000, log: () => {} })).toBe("failed");
-    expect(await row("SELECT COUNT(*) AS n FROM institutions")).toEqual({ n: 5 }); // old rows kept
+    expect(await row("SELECT COUNT(*) AS n FROM institutions")).toEqual({ n: 7 }); // old rows kept
     expect(net.ipr("/api/searchesNew/institutions")).toHaveLength(2);
+  });
+});
+
+describe("wizard specialties and clinic names", () => {
+  const specialtyButtons = () => buttons(net.last).filter((b) => b.callback_data.startsWith("w:sp:"));
+
+  async function toSpecialtySearch(who: "a" | "c") {
+    await start();
+    await press("w:who:" + who);
+    await press("w:sps");
+  }
+
+  it("child: popular buttons use the children's profession where one exists", async () => {
+    await start();
+    await press("w:who:c");
+    const map = Object.fromEntries(specialtyButtons().map((b) => [b.text, b.callback_data]));
+    expect(map).toMatchObject({
+      "Dermatologas (odos)": "w:sp:221210", // no children's dermatologist in the list
+      "Vaikų kardiologas (širdies)": "w:sp:221257",
+      "Vaikų endokrinologas": "w:sp:221252",
+      "Vaikų neurologas": "w:sp:221259",
+      "Vaikų gastroenterologas": "w:sp:221254",
+      "Urologas": "w:sp:221249",
+    });
+    expect(specialtyButtons()).toHaveLength(10);
+    await press("w:sp:221257");
+    await press("w:mu:6");
+    await press("w:in:any");
+    await press("w:un:any");
+    expect(net.last.text).toContain("🩺 Gydytojas: Vaikų kardiologas");
+    await press("w:ok");
+    const criteria = JSON.parse((await row<{ criteria_json: string }>("SELECT criteria_json FROM watches"))!.criteria_json);
+    expect(criteria).toMatchObject({ professionCode: 221257, label: "Vaikų kardiologas", includeChildren: true });
+
+    // Adult sees the adult codes.
+    await start();
+    await press("w:who:a");
+    expect(buttonFor(net.last, "Kardiologas (širdies)")!.callback_data).toBe("w:sp:221221");
+  });
+
+  it("typed search: children's professions first for a child, hidden for an adult; prefix match only", async () => {
+    await toSpecialtySearch("c");
+    await say("neurolog");
+    expect(specialtyButtons().map((b) => b.text)).toEqual(["Vaikų neurologas", "Neurologas"]);
+
+    await toSpecialtySearch("a");
+    await say("neurolog");
+    expect(specialtyButtons().map((b) => b.text)).toEqual(["Neurologas"]);
+    await toSpecialtySearch("a");
+    await say("urologas");
+    expect(specialtyButtons().map((b) => b.text)).toEqual(["Urologas"]); // not "Neurologas"
+  });
+
+  it("pressing each search result selects exactly that profession code", async () => {
+    await toSpecialtySearch("c");
+    await say("neuro");
+    const results = specialtyButtons().map((b) => [b.text, b.callback_data] as const);
+    expect(results.map(([text]) => text)).toEqual(["Vaikų neurologas", "Neurologas", "Neurochirurgas"]);
+    for (const [text, data] of results) {
+      await toSpecialtySearch("c");
+      await say("neuro");
+      wizardMessageId = (await state())!.message_id;
+      expect(buttonFor(net.last, text)!.callback_data).toBe(data);
+      await press(data);
+      const saved = JSON.parse((await state())!.data_json);
+      expect([saved.professionCode, saved.specialtyLabel]).toEqual([Number(data.slice(5)), text]);
+    }
+  });
+
+  it("clinic buttons are never identical: street from the institutions table, numbering as a last resort", async () => {
+    net.summary = [
+      { org: 1359175019, name: "VšĮ Kauno miesto poliklinika", service: "Konsultacija", serviceId: 21, earliest: lt("2026-12-02T08:00") },
+      { org: 1359175020, name: "VšĮ Kauno miesto poliklinika", service: "Konsultacija", serviceId: 22, earliest: lt("2026-12-02T09:00") },
+      { org: 4001, name: "UAB Nežinoma klinika", service: "Konsultacija", serviceId: 23, earliest: lt("2026-12-03T08:00") },
+      { org: 4002, name: "UAB Nežinoma klinika", service: "Konsultacija", serviceId: 24, earliest: lt("2026-12-03T09:00") },
+    ];
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221210");
+    await press("w:mu:6");
+    expect(net.ipr("/api/searchesNew/institutions")).toHaveLength(1); // empty table filled on demand
+    const texts = buttons(net.last).filter((b) => /^w:in:\d+$/.test(b.callback_data)).map((b) => b.text);
+    expect(texts).toEqual([
+      "Kauno miesto poliklinika · Šilainių pl. 18 · nuo gruod. 2 d.",
+      "Kauno miesto poliklinika · Pramonės pr. 31 · nuo gruod. 2 d.",
+      "Nežinoma klinika · nuo gruod. 3 d.",
+      "Nežinoma klinika · nuo gruod. 3 d. (2)",
+    ]);
+    expect(new Set(texts).size).toBe(texts.length);
+
+    await press("w:ins");
+    await say("kauno miesto");
+    const found = buttons(net.last).filter((b) => b.callback_data.startsWith("w:in:")).map((b) => b.text);
+    expect(found.sort()).toEqual(["Kauno miesto poliklinika · Pramonės pr. 31", "Kauno miesto poliklinika · Šilainių pl. 18"]);
   });
 });

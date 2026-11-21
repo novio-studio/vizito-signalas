@@ -360,7 +360,8 @@ function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof diges
     referralRequired: needsReferral(found),
     paid: isPaid(found),
   }));
-  return digestMessage(items, watchLabel(watch, slots));
+  const anyInstitution = watch.criteria.organizationId == null && watch.criteria.specialistId == null;
+  return digestMessage(items, watchLabel(watch, slots), anyInstitution ? { place: watch.criteria.municipalityName ?? null } : undefined);
 }
 
 async function notifyWatch(
