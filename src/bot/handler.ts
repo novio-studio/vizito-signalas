@@ -12,6 +12,7 @@ import {
   WatchLimitError,
 } from "../db/watches";
 import type { Env } from "../env";
+import { simulatingFailure } from "../dev/simulate";
 import { isAdminCommand, runAdminCommand } from "./admin";
 import { BotApi } from "./api";
 import { countUpdate, isDoubleTap } from "./limits";
@@ -113,7 +114,7 @@ async function onMessage(ctx: Ctx, message: Message): Promise<void> {
   if (text === t.BTN_NEW) return startWizard(ctx, chatId);
   if (text === t.BTN_LIST) return sendWatchList(ctx, chatId);
   if (command === "delete") return ctx.api.send(chatId, t.DELETE_ALL_ASK, t.DELETE_ALL_BUTTONS);
-  if (command && admin && isAdminCommand(command)) return ctx.api.send(chatId, await runAdminCommand(ctx.db, command, ctx.now), t.MENU);
+  if (command && admin && isAdminCommand(command)) return ctx.api.send(chatId, await runAdminCommand(ctx.db, command, ctx.now, await simulatingFailure(ctx.env)), t.MENU);
   if (!command && text !== "" && (await wizardText(ctx, chatId, text))) return;
 
   return ctx.api.send(chatId, t.UNKNOWN_TEXT, t.MENU);

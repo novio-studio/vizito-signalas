@@ -126,6 +126,16 @@ describe("messages", () => {
 
   it("uses the requested copy", () => {
     expect(texts.START_TEXT).toContain("Užsiregistruoti reikės jums patiems e.sveikata svetainėje – aš tik pranešu, kad laikas atsirado.");
+    expect(texts.HELP_TEXT).toContain(`<b>❓ Kaip tai veikia</b>
+
+• Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir iki kada jums tinka vizitas.
+• Laisvų laikų e.sveikata ieškau kas 15 minučių.
+• Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
+• Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
+• Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
+• Vienu metu galite turėti iki 3 aktyvių stebėjimų.
+
+<b>🌐 Nuorodos</b>`);
     expect(texts.HELP_TEXT).toContain("(pvz. Safari ar Chrome)");
     expect(texts.HELP_TEXT).toContain(
       "Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.",
@@ -298,7 +308,7 @@ describe("/dev/setup-webhook", () => {
     expect(response.status).toBe(200);
     expect(body).not.toContain(SECRET);
     expect(body).not.toContain("test-token");
-    const [hook, user, admin] = calls;
+    const [hook, user, admin, short, long] = calls;
     expect(hook).toEqual({
       method: "setWebhook",
       body: { url: "https://abc.trycloudflare.com/telegram/webhook", secret_token: SECRET, allowed_updates: ["message", "callback_query"] },
@@ -306,6 +316,33 @@ describe("/dev/setup-webhook", () => {
     expect(user!.body.commands.map((c: any) => c.command)).toEqual(["start", "pagalba", "delete"]);
     expect(admin!.body.scope).toEqual({ type: "chat", chat_id: ADMIN });
     expect(admin!.body.commands.map((c: any) => c.command)).toEqual(["start", "pagalba", "delete", "admin", "stats", "health", "queue", "pause", "resume"]);
+    expect(short).toEqual({
+      method: "setMyShortDescription",
+      body: { short_description: "Praneša, kai e.sveikata atsiranda laisvas laikas pas jūsų gydytoją. Nemokama." },
+    });
+    expect(long).toEqual({
+      method: "setMyDescription",
+      body: {
+        description:
+          "Sveiki! Aš – Vizito signalas.\n\nPasirinkite gydytoją, vietą ir iki kada jums tinka vizitas – kas 15 minučių tikrinsiu e.sveikata ir parašysiu, kai atsiras laisvas laikas.\n\nRegistruojatės patys e.sveikata svetainėje. Naudotis nemokama. Nesaugau vardų ir asmens kodų.\n\nNorėdami pradėti, spauskite mygtuką apačioje.",
+      },
+    });
+    expect(long!.body.description.length).toBeLessThanOrEqual(512);
+    expect(short!.body.short_description.length).toBeLessThanOrEqual(120);
+    expect(JSON.parse(body).profile).toEqual({ shortDescription: { ok: true }, description: { ok: true } });
+  });
+
+  it("reports a failed profile call without failing the setup", async () => {
+    const failing: typeof fetch = async (input, init) =>
+      String(input).endsWith("/setMyDescription")
+        ? Response.json({ ok: false, error_code: 400, description: "Bad Request: description is too long" }, { status: 400 })
+        : fakeFetch(input, init);
+    const response = await setupWebhook(env, "https://abc.trycloudflare.com", failing);
+    expect(response.status).toBe(200);
+    const { profile } = (await response.json()) as any;
+    expect(profile.shortDescription).toEqual({ ok: true });
+    expect(profile.description.ok).toBe(false);
+    expect(profile.description.error).toContain("too long");
   });
 
   it("requires an https url", async () => {

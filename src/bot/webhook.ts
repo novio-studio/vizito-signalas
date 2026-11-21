@@ -46,7 +46,30 @@ const USER_COMMANDS = [
 ];
 const ADMIN_EXTRA = ADMIN_COMMAND_LIST.map((c) => ({ ...c }));
 
-/** DEV_MODE helper: points the bot's webhook at `<baseUrl>/telegram/webhook` and registers the command menus. */
+export const BOT_SHORT_DESCRIPTION = "Praneša, kai e.sveikata atsiranda laisvas laikas pas jūsų gydytoją. Nemokama.";
+export const BOT_DESCRIPTION =
+  "Sveiki! Aš – Vizito signalas.\n\nPasirinkite gydytoją, vietą ir iki kada jums tinka vizitas – kas 15 minučių tikrinsiu e.sveikata ir parašysiu, kai atsiras laisvas laikas.\n\nRegistruojatės patys e.sveikata svetainėje. Naudotis nemokama. Nesaugau vardų ir asmens kodų.\n\nNorėdami pradėti, spauskite mygtuką apačioje.";
+
+export type ProfileResult = { ok: true } | { ok: false; error: string };
+
+/** Sets the bot's short description and description (default language). Each call is reported separately. */
+export async function applyBotProfile(api: BotApi): Promise<{ shortDescription: ProfileResult; description: ProfileResult }> {
+  const attempt = async (method: string, body: Record<string, unknown>): Promise<ProfileResult> => {
+    try {
+      await api.call(method, body);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof TelegramError) return { ok: false, error: error.message };
+      throw error;
+    }
+  };
+  return {
+    shortDescription: await attempt("setMyShortDescription", { short_description: BOT_SHORT_DESCRIPTION }),
+    description: await attempt("setMyDescription", { description: BOT_DESCRIPTION }),
+  };
+}
+
+/** DEV_MODE helper: points the bot's webhook at `<baseUrl>/telegram/webhook`, registers the command menus and sets the bot profile. */
 export async function setupWebhook(env: Env, baseUrl: string | null, fetchFn: typeof fetch = (i, init) => fetch(i, init)): Promise<Response> {
   let base: URL;
   try {
@@ -73,9 +96,11 @@ export async function setupWebhook(env: Env, baseUrl: string | null, fetchFn: ty
     if (error instanceof TelegramError) return Response.json({ error: error.message }, { status: 502 });
     throw error;
   }
+  const profile = await applyBotProfile(api);
   return Response.json({
     ok: true,
     webhookUrl,
     commands: { default: USER_COMMANDS.length, admin: Number.isSafeInteger(adminChatId) && env.ADMIN_CHAT_ID ? USER_COMMANDS.length + ADMIN_EXTRA.length : null },
+    profile,
   });
 }

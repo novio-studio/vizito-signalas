@@ -36,14 +36,15 @@ async function checksPaused(db: D1Database): Promise<boolean> {
   return row?.value === "1";
 }
 
-export async function runAdminCommand(db: D1Database, command: AdminCommand, now: number): Promise<string> {
+/** `simulating`: the DEV_MODE portal outage simulation is on (shown by /health). */
+export async function runAdminCommand(db: D1Database, command: AdminCommand, now: number, simulating = false): Promise<string> {
   switch (command) {
     case "admin":
       return ["<b>🛠 Administratoriaus komandos</b>", ...ADMIN_COMMAND_LIST.map((c) => `/${c.command} – ${c.description}`)].join("\n");
     case "stats":
       return stats(db, now);
     case "health":
-      return health(db, now);
+      return health(db, now, simulating);
     case "queue":
       return queue(db, now);
     case "pause":
@@ -79,9 +80,10 @@ async function stats(db: D1Database, now: number): Promise<string> {
   ].join("\n");
 }
 
-async function health(db: D1Database, now: number): Promise<string> {
+async function health(db: D1Database, now: number, simulating: boolean): Promise<string> {
   const lines = ["<b>🩺 Būklė</b>"];
   lines.push((await checksPaused(db)) ? "Tikrinimas: ⏸ sustabdytas (/resume)" : "Tikrinimas: ✅ įjungtas");
+  if (simulating) lines.push("⚠️ imituojamas gedimas");
 
   const last = await db
     .prepare(

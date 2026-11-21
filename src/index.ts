@@ -1,6 +1,7 @@
 import { handleWebhook, setupWebhook, WEBHOOK_PATH } from "./bot/webhook";
 import { runChecks } from "./check/run";
 import { ageWatch, seed, unseed } from "./dev/seed";
+import { setSimulatedFailure } from "./dev/simulate";
 import type { Env } from "./env";
 import { runProbe } from "./ipr/probe";
 import { maybeRefreshInstitutions } from "./ipr/refresh";
@@ -32,6 +33,12 @@ export default {
       if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
       const untilDate = await ageWatch(env.DB, id);
       return Response.json(untilDate ? { id, until_date: untilDate } : { id, error: "no active or paused watch with this id" }, { status: untilDate ? 200 : 404 });
+    }
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/simulate-ipr-failure") {
+      const on = url.searchParams.get("on");
+      if (on !== "1" && on !== "0") return Response.json({ error: "on must be 1 or 0" }, { status: 400 });
+      await setSimulatedFailure(env.DB, on === "1");
+      return Response.json({ simulateIprFailure: on === "1" });
     }
     return new Response("Not found", { status: 404 });
   },

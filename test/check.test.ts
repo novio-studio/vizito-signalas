@@ -7,6 +7,7 @@ import { GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } 
 import { vilniusEndOfDay } from "../src/check/time";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, setWatchStatus, WatchLimitError } from "../src/db/watches";
 import type { Env } from "../src/env";
+import { setSimulatedFailure } from "../src/dev/simulate";
 import { createTestDb } from "./d1";
 
 const NOW = Date.parse("2026-11-20T12:00:00+02:00");
@@ -365,6 +366,36 @@ describe("checking flow", () => {
     net.iprStatus = 500;
     for (let i = 8; i < 12; i++) await run({ now: NOW + i * 15 * 60_000 });
     expect(net.messages).toHaveLength(2);
+  });
+
+  it("DEV_MODE failure simulation: every IPR call fails as HTTP 503 without a network call, alerts after 4", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    env.DEV_MODE = "1";
+    await setSimulatedFailure(db, true);
+    // 503 backs a group off for 30 min, so the runs are spaced past it.
+    for (let i = 0; i < 4; i++) await run({ now: NOW + i * 31 * 60_000 });
+    expect(net.calls.filter((c) => c.url.hostname !== "api.telegram.org")).toHaveLength(0);
+    expect(await row("SELECT last_status, last_error FROM watches WHERE id = ?", id)).toEqual({ last_status: "ipr_http", last_error: "IPR returned HTTP 503" });
+    expect(net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text)).toEqual([expect.stringContaining("4 kartus")]);
+    expect(await row("SELECT consecutive_failures FROM search_runs")).toEqual({ consecutive_failures: 4 });
+
+    await setSimulatedFailure(db, false);
+    await run({ now: NOW + 4 * 31 * 60_000 });
+    expect(await row("SELECT consecutive_failures, alert_sent FROM search_runs")).toEqual({ consecutive_failures: 0, alert_sent: 0 });
+    expect(net.calls.some((c) => c.url.hostname !== "api.telegram.org")).toBe(true);
+  });
+
+  it("the failure simulation flag does nothing without DEV_MODE", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await setSimulatedFailure(db, true);
+    await run();
+    expect(net.calls.some((c) => c.url.hostname !== "api.telegram.org")).toBe(true);
+    expect(await row("SELECT last_status FROM watches WHERE id = ?", id)).toEqual({ last_status: "ok" });
+  });
+
+  it("/health shows the simulated outage only while it is on", async () => {
+    expect(await runAdminCommand(db, "health", NOW, true)).toContain("⚠️ imituojamas gedimas");
+    expect(await runAdminCommand(db, "health", NOW)).not.toContain("imituojamas");
   });
 
   it("Telegram failure: not marked notified, frontier unchanged, retried next run", async () => {

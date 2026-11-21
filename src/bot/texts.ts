@@ -28,10 +28,12 @@ Pasirinkite, ką norite daryti, meniu apačioje 👇`;
 
 export const HELP_TEXT = `<b>❓ Kaip tai veikia</b>
 
+• Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir iki kada jums tinka vizitas.
 • Laisvų laikų e.sveikata ieškau kas ${CHECK_INTERVAL_MINUTES} minučių.
+• Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
+• Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
+• Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
 • Vienu metu galite turėti iki ${MAX_ACTIVE_WATCHES} aktyvių stebėjimų.
-• Kai rasiu laisvų laikų, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
-• Paspaudę mygtuką „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
 
 <b>🌐 Nuorodos</b>
 Nuorodos atsidaro Telegram viduje esančioje naršyklėje. Jei patogiau savo įprastoje naršyklėje (pvz. Safari ar Chrome), Telegram nustatymuose galite pasirinkti, kad nuorodos būtų atidaromos išorinėje naršyklėje.

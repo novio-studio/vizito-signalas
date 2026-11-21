@@ -4,6 +4,7 @@ import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQue
 import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
 import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
+import { failingFetch, simulatingFailure } from "../dev/simulate";
 import { expiryNotice } from "../bot/texts";
 import { Notifier } from "./notifier";
 import { messageBody, type Sleep } from "./telegram";
@@ -142,7 +143,8 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     await sendExpiryNotices(db, notifier);
 
     const groups = await loadGroups(db);
-    const client = new IprClient({ fetch: budget.fetch });
+    // DEV_MODE outage simulation: no real request is made, every IPR call fails as HTTP 503.
+    const client = new IprClient({ fetch: (await simulatingFailure(env)) ? failingFetch : budget.fetch });
     let stopped = notifier.stopped;
 
     const dueBefore = now - CHECK_INTERVAL_MIN * 60_000 + DUE_SLACK_MS;
