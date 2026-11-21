@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { queryKey, type WatchCriteria } from "../src/check/criteria";
-import { escapeHtml, lithuanianDay, shortOrganization, titleCaseName } from "../src/check/digest";
+import { digestMessage, escapeHtml, lithuanianDay, shortOrganization, titleCaseName, type DigestSlot } from "../src/check/digest";
 import { GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
 import { vilniusEndOfDay } from "../src/check/time";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, setWatchStatus, WatchLimitError } from "../src/db/watches";
@@ -231,11 +231,12 @@ describe("checking flow", () => {
     expect(text).toContain("<b>12:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n🗓️ 2026 m. gruodžio 2 d.");
     expect(text).not.toContain("10:00");
     expect(reply_markup.inline_keyboard.map((r: any[]) => (expect(r).toHaveLength(1), r[0].text))).toEqual([
-      "Registruotis 08:00",
-      "Registruotis 09:00 Čepaitė-Šeškė",
-      "Registruotis 11:00",
-      "Registruotis 12:00",
-      "Registruotis 09:00 Ūsaitė",
+      // Two dates: every button names its date, so equal times on different days need no surname.
+      "Registruotis gruod. 1 d. 08:00",
+      "Registruotis gruod. 1 d. 09:00",
+      "Registruotis gruod. 1 d. 11:00",
+      "Registruotis gruod. 1 d. 12:00",
+      "Registruotis gruod. 2 d. 09:00",
     ]);
     expect(reply_markup.inline_keyboard[4][0].url).toBe("https://ipr.esveikata.lt/appointment/109?healthCareService=145&practitionerId=9000000001");
     expect(await row("SELECT COUNT(*) AS n FROM notified WHERE watch_id = ?", id)).toEqual({ n: 5 });
@@ -458,6 +459,15 @@ describe("digest formatting", () => {
     expect(lithuanianDay(Date.parse("2027-03-15T23:30:00+02:00"))).toBe("2026 m. gruodžio 15 d., antradienis");
     expect(shortOrganization("VšĮ Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos")).toBe("Kauno klinikos");
     expect(shortOrganization("UAB „Medicina practica“")).toBe("Medicina practica");
+    expect(shortOrganization("Lietuvos sveikatos mokslų universiteto Kauno ligoninė")).toBe("LSMU Kauno ligoninė");
+    expect(shortOrganization("Aušros medicinos centras, UAB")).toBe("Aušros medicinos centras");
+    expect(shortOrganization("iDerma MB")).toBe("iDerma");
+    expect(shortOrganization('UAB „Medicinos namai"  (Kauno klinika Unomeda)')).toBe("Medicinos namai (Kauno klinika Unomeda)");
+    expect(shortOrganization('UAB "Affidea Lietuva"')).toBe("Affidea Lietuva");
+    expect(shortOrganization("Aklinika, UAB Diagnostinis centras")).toBe("Aklinika, Diagnostinis centras");
+    expect(shortOrganization("Viešoji įstaiga Kauno miesto poliklinika")).toBe("Kauno miesto poliklinika");
+    expect(shortOrganization("\tMB \"Dadenta\"")).toBe("Dadenta");
+    expect(shortOrganization("VšĮ Vilniaus universiteto ligoninė Santaros klinikos")).toBe("Santaros klinikos");
   });
 });
 
@@ -479,5 +489,31 @@ describe("watch service", () => {
     expect(await queryKey({ ...DERMA, includeChildren: true })).toBe(a);
     expect(await queryKey({ municipalityId: 6, organizationId: ORG, professionCode: 221210 })).toBe(a);
     expect(await queryKey(JONAITIS)).not.toBe(a);
+  });
+});
+
+describe("digest buttons", () => {
+  const slot = (date: number, doctor: string): DigestSlot => ({ date, doctor, service: "Konsultacija", organization: "UAB Klinika", url: "https://x.test/" + date + doctor, referralRequired: false, paid: false });
+  const texts = (slots: DigestSlot[]) => digestMessage(slots, "Dermatologas").buttons.map((b) => b.text);
+
+  it("one date: time only; surname only for equal times", () => {
+    expect(texts([slot(lt("2026-12-02T14:00"), "Ona Onaitė"), slot(lt("2026-12-02T14:00"), "Rūta Rūtaitė"), slot(lt("2026-12-02T15:00"), "Ona Onaitė")])).toEqual([
+      "Registruotis 14:00 Onaitė",
+      "Registruotis 14:00 Rūtaitė",
+      "Registruotis 15:00",
+    ]);
+  });
+
+  it("several dates: every button has the short date; surname only when date + time collide", () => {
+    expect(texts([slot(lt("2026-12-02T14:00"), "Ona Onaitė"), slot(lt("2026-12-02T14:00"), "Rūta Rūtaitė"), slot(lt("2027-01-05T14:00"), "Ona Onaitė")])).toEqual([
+      "Registruotis gruod. 2 d. 14:00 Onaitė",
+      "Registruotis gruod. 2 d. 14:00 Rūtaitė",
+      "Registruotis saus. 5 d. 14:00",
+    ]);
+  });
+
+  it("titles and digests use the same short institution name", () => {
+    const { text } = digestMessage([{ ...slot(lt("2026-12-02T14:00"), "Ona Onaitė"), organization: "Aušros medicinos centras, UAB" }], "Dermatologas");
+    expect(text).toContain("Dermatologas · Aušros medicinos centras\n");
   });
 });

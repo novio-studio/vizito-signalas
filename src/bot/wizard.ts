@@ -1,5 +1,5 @@
 import { isChildrenService, summaryQuery, type WatchCriteria } from "../check/criteria";
-import { escapeHtml, shortOrganization } from "../check/digest";
+import { escapeHtml, shortDay, shortOrganization } from "../check/digest";
 import { vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
 import { canActivateMore, createWatch, WatchLimitError } from "../db/watches";
 import { IprClient, IprError } from "../ipr/client";
@@ -140,6 +140,9 @@ export interface WizardCtx {
 export const EXPIRED_TEXT = "⌛ Šis pasirinkimas nebegalioja. Pradėkite iš naujo – spauskite „➕ Naujas stebėjimas“ meniu apačioje.";
 export const CANCELLED_TEXT = "Gerai, atšaukiau. Naujo stebėjimo nekūriau.";
 export const NOTHING_FOUND = "Nieko neradau, pabandykite kitaip.";
+export const LOADING_SLOTS = "⏳ Ieškau laisvų laikų…";
+export const LOADING_SEARCH = "⏳ Ieškau…";
+export const LOADING_SAVE = "⏳ Išsaugau…";
 const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>gruodžio 15</i>.";
 
 // ---------- state ----------
@@ -177,14 +180,7 @@ const isExpired = (state: State, now: number) => now - state.updatedAt > WIZARD_
 
 // ---------- formatting ----------
 
-const MONTHS_SHORT = ["saus.", "vas.", "kovo", "bal.", "geg.", "birž.", "liep.", "rugpj.", "rugs.", "spal.", "lapkr.", "gruod."];
 const longDate = new Intl.DateTimeFormat("lt-LT", { timeZone: "Europe/Vilnius", year: "numeric", month: "long", day: "numeric" });
-
-/** "gruod. 2 d." (Europe/Vilnius). */
-export function shortDay(ms: number): string {
-  const d = vilniusDate(ms);
-  return `${MONTHS_SHORT[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))} d.`;
-}
 
 /** "2026 m. gruodžio 2 d. 10:30" (Europe/Vilnius). */
 export function longDateTime(ms: number): string {
@@ -196,16 +192,9 @@ function longIsoDate(date: string): string {
   return longDate.format(vilniusMidnight(date) + 12 * 3600_000);
 }
 
-const LONG_NAMES: [RegExp, string][] = [
-  [/Lietuvos sveikatos mokslų universiteto( ligoninė)?/iu, "LSMU"],
-  [/Vilniaus universiteto ligoninė/iu, "VUL"],
-];
-
-/** Organization name short enough for a button. */
+/** The shared short institution name (shortOrganization), cut to fit a button. */
 export function buttonName(name: string, max = 34): string {
-  let short = shortOrganization(name);
-  for (const [re, to] of LONG_NAMES) short = short.replace(re, to);
-  short = short.replace(/\s+/g, " ").trim();
+  const short = shortOrganization(name);
   return short.length > max ? short.slice(0, max - 1).trimEnd() + "…" : short;
 }
 
@@ -449,6 +438,22 @@ async function show(w: WizardCtx, chatId: number, state: State | null, step: Ste
   await save(w.db, chatId, step, kept, messageId, w.now);
 }
 
+/**
+ * Interim wizard message (step header + "⏳ …", no buttons) while something slow runs, so the person
+ * always sees a reaction. `fresh` (after typed input): replaces the wizard message with a new one at the
+ * bottom of the chat and remembers its id; the result then edits that message in place.
+ */
+async function loading(w: WizardCtx, chatId: number, state: State, step: Step, text: string, fresh = false): Promise<void> {
+  const body = header(step) + text;
+  if (fresh || state.messageId === null) {
+    if (state.messageId !== null) await w.api.delete(chatId, state.messageId);
+    state.messageId = (await w.api.sendForId(chatId, body)) ?? null;
+    await w.db.prepare(`UPDATE wizard_state SET message_id = ?1, updated_at = ?2 WHERE chat_id = ?3`).bind(state.messageId, w.now, chatId).run();
+  } else {
+    await w.api.edit(chatId, state.messageId, body);
+  }
+}
+
 /** "➕ Naujas stebėjimas": checks the active-watch limit, then sends step 1. */
 export async function startWizard(w: WizardCtx, chatId: number): Promise<void> {
   if (!(await canActivateMore(w.db, chatId))) return w.api.send(chatId, LIMIT_REACHED, MENU);
@@ -469,6 +474,9 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
   }
   if (!TYPING_STEPS.includes(state.step)) return false;
   const data = { ...state.data };
+  await w.api.typing(chatId);
+  // Searches may call e.sveikata or scan a list: show "⏳ Ieškau…" at the bottom first, then the result in its place.
+  if (state.step !== "until_date") await loading(w, chatId, state, state.step, LOADING_SEARCH, true);
 
   switch (state.step) {
     case "specialty_search": {
@@ -525,7 +533,7 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
       return true;
     }
   }
-  await show(w, chatId, state, state.step, data, true);
+  await show(w, chatId, state, state.step, data);
   return true;
 }
 
@@ -628,6 +636,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       const fromSearch = state.step === "specialty_search" ? state.data.found?.find(([value]) => value === data)?.[1] : undefined;
       let label = fromSearch ?? popularFor(d.child).find((s) => s.code === code)?.label;
       if (!label) {
+        await loading(w, chatId, state, state.step, LOADING_SEARCH);
         const professions = await getProfessions(w.db, w.fetch, w.now).catch(() => []);
         const p = professions.find((x) => x.code === code);
         if (!p) return go(state.step);
@@ -646,6 +655,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
     case "mu": {
       if (state.step !== "municipality" && state.step !== "municipality_search") return;
       const id = Number(arg);
+      await loading(w, chatId, state, "institution", LOADING_SLOTS);
       let name = POPULAR_MUNICIPALITIES.find((m) => m.id === id)?.text;
       if (!name) {
         const all = await getMunicipalities(w.db, w.fetch, w.now).catch(() => []);
@@ -696,6 +706,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
 
     case "ok":
       if (state.step !== "confirm") return;
+      await loading(w, chatId, state, "confirm", LOADING_SAVE);
       return finish(w, chatId, messageId, d);
   }
 }

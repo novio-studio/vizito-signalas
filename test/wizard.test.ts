@@ -3,7 +3,7 @@ import { queryKey, type WatchCriteria } from "../src/check/criteria";
 import { MAX_CALENDAR_GROUPS, runChecks } from "../src/check/run";
 import { handleUpdate, type Update } from "../src/bot/handler";
 import * as texts from "../src/bot/texts";
-import { CANCELLED_TEXT, EXPIRED_TEXT, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
+import { CANCELLED_TEXT, EXPIRED_TEXT, LOADING_SAVE, LOADING_SEARCH, LOADING_SLOTS, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { maybeRefreshInstitutions } from "../src/ipr/refresh";
@@ -588,5 +588,57 @@ describe("wizard specialties and clinic names", () => {
     await say("kauno miesto");
     const found = buttons(net.last).filter((b) => b.callback_data.startsWith("w:in:")).map((b) => b.text);
     expect(found.sort()).toEqual(["Kauno miesto poliklinika · Pramonės pr. 31", "Kauno miesto poliklinika · Šilainių pl. 18"]);
+  });
+});
+
+describe("wizard loading feedback", () => {
+  /** Telegram calls made after `from`, as [method, text?]. */
+  const tgSince = (from: number) => net.calls.slice(from).filter((c) => c.url.hostname === "api.telegram.org").map((c) => [c.method, c.body?.text] as const);
+
+  it("institution list: answer first, then '⏳ Ieškau laisvų laikų…' with no buttons, then the result", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221210");
+    const from = net.calls.length;
+    await press("w:mu:6");
+    const calls = net.calls.slice(from);
+    const methods = calls.map((c) => (c.url.hostname === "api.telegram.org" ? c.method : "ipr"));
+    expect(methods.slice(0, 3)).toEqual(["answerCallbackQuery", "editMessageText", "ipr"]);
+    const placeholder = calls[1]!.body;
+    expect(placeholder).toMatchObject({ message_id: wizardMessageId, reply_markup: { inline_keyboard: [] } });
+    expect(placeholder.text).toBe("<b>➕ Naujas stebėjimas</b> · 4 žingsnis iš 6\n\n" + LOADING_SLOTS);
+    expect(methods[methods.length - 1]).toBe("editMessageText");
+    expect(calls[calls.length - 1]!.body.text).toContain("Kurioje gydymo įstaigoje?");
+  });
+
+  it("typed search: typing action, then '⏳ Ieškau…' at the bottom, then the result edited into it", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:sps");
+    const from = net.calls.length;
+    await say("psichiatras");
+    const calls = tgSince(from);
+    expect(calls.map(([m]) => m)).toEqual(["sendChatAction", "deleteMessage", "sendMessage", "editMessageText"]);
+    expect(calls[2]![1]).toContain(LOADING_SEARCH);
+    const placeholderId = net.calls.filter((c) => c.method === "sendMessage").length + 99;
+    const result = net.tg("editMessageText").pop();
+    expect(result.message_id).toBe(placeholderId);
+    expect(result.text).toContain("Radau – pasirinkite:");
+    expect((await state())!.message_id).toBe(placeholderId);
+  });
+
+  it("confirmation shows a placeholder before saving", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221210");
+    await press("w:mu:6");
+    await press("w:in:any");
+    await press("w:un:any");
+    const from = net.calls.length;
+    await press("w:ok");
+    const calls = tgSince(from);
+    expect(calls[0]![0]).toBe("answerCallbackQuery");
+    expect(calls[1]).toEqual(["editMessageText", "<b>➕ Naujas stebėjimas</b> · 6 žingsnis iš 6\n\n" + LOADING_SAVE]);
+    expect(calls[2]![1]).toContain("Stebiu!");
   });
 });

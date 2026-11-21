@@ -36,6 +36,15 @@ export class BotApi {
     return typeof result?.message_id === "number" ? result.message_id : undefined;
   }
 
+  /** Shows "typing…" in the chat for a few seconds; failures are ignored. */
+  async typing(chatId: number): Promise<void> {
+    try {
+      await this.call("sendChatAction", { chat_id: chatId, action: "typing" });
+    } catch (error) {
+      if (!(error instanceof TelegramError)) throw error;
+    }
+  }
+
   /** Deletes a message; failures (too old, already gone) are ignored. */
   async delete(chatId: number, messageId: number): Promise<void> {
     try {
