@@ -1,11 +1,16 @@
+import { handleWebhook, setupWebhook, WEBHOOK_PATH } from "./bot/webhook";
 import { runChecks } from "./check/run";
 import { seed, unseed } from "./dev/seed";
 import type { Env } from "./env";
 import { runProbe } from "./ipr/probe";
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === WEBHOOK_PATH) return handleWebhook(request, env, ctx);
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/setup-webhook") {
+      return setupWebhook(env, url.searchParams.get("url"));
+    }
     if (request.method === "GET" && url.pathname === "/probe") {
       const result = await runProbe();
       return Response.json(result, { status: "error" in result ? 502 : 200 });

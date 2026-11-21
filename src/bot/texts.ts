@@ -1,0 +1,122 @@
+import type { WatchCriteria } from "../check/criteria";
+import { escapeHtml } from "../check/digest";
+import { vilniusDate, vilniusMidnight, vilniusTime } from "../check/time";
+import { MAX_ACTIVE_WATCHES, type WatchView } from "../db/watches";
+import { inlineKeyboard, type ReplyMarkup } from "./api";
+
+export const CHECK_INTERVAL_MINUTES = 15;
+
+export const BTN_NEW = "➕ Naujas stebėjimas";
+export const BTN_LIST = "📋 Mano stebėjimai";
+export const BTN_HELP = "❓ Pagalba";
+
+export const MENU: ReplyMarkup = {
+  keyboard: [[{ text: BTN_NEW }], [{ text: BTN_LIST }], [{ text: BTN_HELP }]],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+export const START_TEXT = `Sveiki! 👋
+
+Aš – <b>Vizito signalas</b>. Padedu rasti laisvą laiką pas gydytoją: pats reguliariai tikrinu e.sveikata ir parašau jums, kai atsiranda laisvas laikas.
+
+Užsiregistruoti reikės pačiam e.sveikata svetainėje – aš tik pranešu, kad laikas atsirado.
+
+Naudotis nemokama.
+
+Pasirinkite, ką norite daryti, meniu apačioje 👇`;
+
+export const HELP_TEXT = `<b>❓ Kaip tai veikia</b>
+
+• Laisvų laikų e.sveikata ieškau kas ${CHECK_INTERVAL_MINUTES} minučių.
+• Vienu metu galite turėti iki ${MAX_ACTIVE_WATCHES} aktyvių stebėjimų.
+• Kai rasiu laisvų laikų, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
+• Paspaudę mygtuką „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
+
+<b>🌐 Nuorodos</b>
+Nuorodos atsidaro Telegram viduje esančioje naršyklėje. Jei patogiau savo įprastoje naršyklėje (pvz., Safari ar Chrome), Telegram nustatymuose galite pasirinkti, kad nuorodos būtų atidaromos išorinėje naršyklėje.
+
+<b>🔒 Privatumas</b>
+Saugau tik jūsų Telegram pokalbio numerį ir jūsų sukurtus stebėjimus – jokių vardų, asmens kodų ar sveikatos duomenų. Šie duomenys naudojami tik pranešimams apie laisvus laikus siųsti ir niekam neperduodami.
+
+Norėdami ištrinti visus savo duomenis, parašykite /delete.`;
+
+export const NEW_WATCH_SOON = "Naujo stebėjimo kūrimas jau visai netrukus atsiras čia. Ačiū už kantrybę! 🙏";
+
+export const NO_WATCHES = `Kol kas neturite jokių stebėjimų.
+
+Kai norėsite pradėti, spauskite „${BTN_NEW}“.`;
+
+export const UNKNOWN_TEXT = "Atsiprašau, nesupratau. 🙂 Pasirinkite, ką norite daryti, meniu apačioje 👇";
+
+export const WATCH_NOT_FOUND = "Šio stebėjimo neradau. Galbūt jis jau ištrintas.";
+export const PAUSED_OK = "Stebėjimas pristabdytas.";
+export const RESUMED_OK = "Stebėjimas vėl veikia.";
+export const LIMIT_REACHED = `Vienu metu galima turėti iki ${MAX_ACTIVE_WATCHES} aktyvių stebėjimų. Pirma pristabdykite arba ištrinkite kitą stebėjimą.`;
+
+export const DELETE_ALL_ASK = `<b>Ar tikrai norite ištrinti visus savo duomenis?</b>
+
+Bus ištrinti visi jūsų stebėjimai ir jums nebesiųsiu pranešimų. Šio veiksmo atšaukti negalima.`;
+export const DELETE_ALL_DONE = "✅ Visi jūsų duomenys ištrinti.";
+export const DELETE_ALL_BYE = "Jei vėl prireiks, tiesiog parašykite /start. Sėkmės! 👋";
+export const DELETE_ALL_CANCELLED = "Gerai, nieko netryniau.";
+
+export const DELETE_ALL_BUTTONS = inlineKeyboard([
+  [
+    { text: "Taip, ištrinti", callback_data: "ua:y" },
+    { text: "Ne", callback_data: "ua:n" },
+  ],
+]);
+
+const longDate = new Intl.DateTimeFormat("lt-LT", { timeZone: "Europe/Vilnius", year: "numeric", month: "long", day: "numeric" });
+
+/** "2026-11-21 14:30" in Europe/Vilnius. */
+export function vilniusDateTime(ms: number): string {
+  return `${vilniusDate(ms)} ${vilniusTime(ms)}`;
+}
+
+export function watchLabel(watch: Pick<WatchView, "id" | "criteria_json">): string {
+  try {
+    const label = (JSON.parse(watch.criteria_json) as WatchCriteria).label;
+    if (typeof label === "string" && label.trim() !== "") return label.trim();
+  } catch {
+    // fall through
+  }
+  return `Stebėjimas Nr. ${watch.id}`;
+}
+
+export function watchCard(watch: WatchView): string {
+  const lines = [`<b>📌 ${escapeHtml(watchLabel(watch))}</b>`];
+  // Noon avoids any edge of the day when formatting in Vilnius time.
+  lines.push(watch.until_date ? `📅 Iki ${longDate.format(vilniusMidnight(watch.until_date) + 12 * 3600_000)}` : "📅 Bet kuri data");
+  lines.push(watch.status === "active" ? "✅ Stebima" : "⏸ Pristabdyta");
+  lines.push(watch.last_checked_at ? `🕒 Paskutinį kartą tikrinta: ${vilniusDateTime(watch.last_checked_at)}` : "🕒 Dar netikrinta");
+  if (watch.status === "active" && watch.last_status && watch.last_status !== "ok") {
+    lines.push("⚠️ Paskutinį kartą patikrinti nepavyko – bandysiu dar kartą.");
+  }
+  return lines.join("\n");
+}
+
+export function watchButtons(watch: WatchView): ReplyMarkup {
+  const toggle =
+    watch.status === "active"
+      ? { text: "⏸ Pristabdyti", callback_data: `p:${watch.id}` }
+      : { text: "▶️ Tęsti", callback_data: `r:${watch.id}` };
+  return inlineKeyboard([[toggle, { text: "🗑 Ištrinti", callback_data: `d:${watch.id}` }]]);
+}
+
+export function deleteWatchAsk(watch: WatchView): { text: string; markup: ReplyMarkup } {
+  return {
+    text: `<b>Ar tikrai ištrinti šį stebėjimą?</b>\n\n${watchCard(watch)}`,
+    markup: inlineKeyboard([
+      [
+        { text: "Taip, ištrinti", callback_data: `dy:${watch.id}` },
+        { text: "Ne", callback_data: `dn:${watch.id}` },
+      ],
+    ]),
+  };
+}
+
+export function watchDeleted(label: string): string {
+  return `🗑 Stebėjimas „${escapeHtml(label)}“ ištrintas.`;
+}

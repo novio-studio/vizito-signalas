@@ -17,6 +17,8 @@ export const DAYS_WITH_SLOTS = 2;
 export const BACKOFF_MS = 30 * 60 * 1000;
 export const ALERT_AFTER_FAILURES = 4;
 const LOCK_TTL_MS = 10 * 60 * 1000;
+/** Rows kept in the runs table. */
+export const RUNS_KEPT = 200;
 
 export type CheckErrorType = "ipr_network" | "ipr_timeout" | "ipr_http" | "ipr_bad_shape" | "telegram_failed";
 
@@ -66,14 +68,15 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
   const budget = new SubrequestBudget(options.budget ?? SUBREQUEST_BUDGET, options.fetch ?? ((i, init) => fetch(i, init)));
   const log = options.log ?? ((line) => console.log(line));
   const report: RunReport = { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 };
-  const finish = () => {
+  const db = env.DB;
+  const finish = async () => {
     report.subrequests = budget.used;
     report.durationMs = Date.now() - started;
     log(JSON.stringify({ event: "check_run", ...report }));
+    await recordRun(db, now, report, log);
     return report;
   };
 
-  const db = env.DB;
   const paused = await db.prepare(`SELECT value FROM settings WHERE key = 'checks_paused'`).first<{ value: string }>();
   if (paused?.value === "1") {
     report.skipped = "paused";
@@ -142,6 +145,23 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     await releaseLock(db, now);
   }
   return finish();
+}
+
+/** Persists the run summary for /health and /stats and prunes old rows. Never fails the run. */
+async function recordRun(db: D1Database, now: number, report: RunReport, log: (line: string) => void): Promise<void> {
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO runs (started_at, skipped, groups_checked, groups_deferred, subrequests, notifications_sent, duration_ms)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+        )
+        .bind(now, report.skipped ?? null, report.groupsChecked, report.groupsDeferred, report.subrequests, report.notificationsSent, report.durationMs),
+      db.prepare(`DELETE FROM runs WHERE id <= (SELECT id FROM runs ORDER BY id DESC LIMIT 1 OFFSET ?1)`).bind(RUNS_KEPT),
+    ]);
+  } catch (error) {
+    log(JSON.stringify({ event: "run_record_failed", error: String((error as Error)?.message ?? error) }));
+  }
 }
 
 async function acquireLock(db: D1Database, now: number): Promise<boolean> {

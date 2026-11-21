@@ -66,3 +66,45 @@ export async function setWatchStatus(db: D1Database, chatId: number, watchId: nu
   const result = await db.prepare(`UPDATE watches SET status = ?1 WHERE id = ?2 AND chat_id = ?3`).bind(status, watchId, chatId).run();
   return result.meta.changes > 0;
 }
+
+/** A watch as shown in the bot's "my watches" list. */
+export interface WatchView {
+  id: number;
+  criteria_json: string;
+  until_date: string | null;
+  status: "active" | "paused";
+  last_checked_at: number | null;
+  last_status: string | null;
+}
+
+const VIEW_COLUMNS = `id, criteria_json, until_date, status, last_checked_at, last_status`;
+
+export async function listWatches(db: D1Database, chatId: number): Promise<WatchView[]> {
+  const rows = await db.prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 ORDER BY id`).bind(chatId).all<WatchView>();
+  return rows.results;
+}
+
+/** The watch only if it belongs to this chat. */
+export async function getWatch(db: D1Database, chatId: number, watchId: number): Promise<WatchView | null> {
+  return db.prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE id = ?1 AND chat_id = ?2`).bind(watchId, chatId).first<WatchView>();
+}
+
+/** Deletes a watch (and its notified rows) only if it belongs to this chat. */
+export async function deleteWatch(db: D1Database, chatId: number, watchId: number): Promise<boolean> {
+  const [, removed] = await db.batch([
+    db
+      .prepare(`DELETE FROM notified WHERE watch_id = ?1 AND EXISTS (SELECT 1 FROM watches WHERE id = ?1 AND chat_id = ?2)`)
+      .bind(watchId, chatId),
+    db.prepare(`DELETE FROM watches WHERE id = ?1 AND chat_id = ?2`).bind(watchId, chatId),
+  ]);
+  return (removed?.meta.changes ?? 0) > 0;
+}
+
+/** Removes the user, all their watches and notified rows. */
+export async function deleteUserData(db: D1Database, chatId: number): Promise<void> {
+  await db.batch([
+    db.prepare(`DELETE FROM notified WHERE watch_id IN (SELECT id FROM watches WHERE chat_id = ?1)`).bind(chatId),
+    db.prepare(`DELETE FROM watches WHERE chat_id = ?1`).bind(chatId),
+    db.prepare(`DELETE FROM users WHERE chat_id = ?1`).bind(chatId),
+  ]);
+}
