@@ -875,7 +875,7 @@ describe("search refinement and paging", () => {
   it("ranking: exact match, then a word starting with the query, then other matches; ties shorter, then alphabetical", () => {
     const names = ["Kauno r. sav.", "Kaunas", "Kauno m. sav.", "Akmenės r. sav.", "Kaunakiemio", "Kauniškių"];
     expect(searchByName(names, "kaunas", (n) => n)).toEqual(["Kaunas", "Kauniškių", "Kaunakiemio", "Kauno m. sav.", "Kauno r. sav."]);
-    expect(searchByName(names, "kauno", (n) => n)).toEqual(["Kauno m. sav.", "Kauno r. sav.", "Kaunas", "Kaunakiemio", "Kauniškių"]);
+    expect(searchByName(names, "kauno", (n) => n)).toEqual(["Kauno m. sav.", "Kauno r. sav.", "Kaunas", "Kauniškių", "Kaunakiemio"]);
     const doctors = [
       { id: 1, name: "Jonas Jonaitis" },
       { id: 2, name: "Jonas" },
