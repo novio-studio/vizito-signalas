@@ -4,7 +4,7 @@ import worker from "../src/index";
 import type { Env } from "../src/env";
 import { createTestDb } from "./d1";
 
-const DEV_ROUTES = ["/dev/setup-webhook?url=https://x.test", "/dev/seed", "/dev/unseed?id=1", "/dev/age?id=1", "/dev/simulate-ipr-failure?on=1", "/dev/", "/dev/unknown"];
+const DEV_ROUTES = ["/dev/setup-webhook?url=https://x.test", "/dev/seed", "/dev/unseed?id=1", "/dev/age?id=1", "/dev/simulate-ipr-failure?on=1", "/dev/", "/dev/unknown", "/probe"];
 
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
 
@@ -14,7 +14,7 @@ function wranglerConfig(): any {
 }
 
 describe("production config", () => {
-  it("returns 404 on every /dev/* route when DEV_MODE is not set", async () => {
+  it("returns 404 on every /dev/* route and /probe when DEV_MODE is not set", async () => {
     const env: Env = { DB: createTestDb(), TELEGRAM_BOT_TOKEN: "1:x", ADMIN_CHAT_ID: "111", TELEGRAM_WEBHOOK_SECRET: "s" };
     for (const path of DEV_ROUTES) {
       for (const method of ["GET", "POST"]) {

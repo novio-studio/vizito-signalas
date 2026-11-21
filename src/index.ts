@@ -13,7 +13,7 @@ export default {
     if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/setup-webhook") {
       return setupWebhook(env, url.searchParams.get("url"));
     }
-    if (request.method === "GET" && url.pathname === "/probe") {
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/probe") {
       const result = await runProbe();
       return Response.json(result, { status: "error" in result ? 502 : 200 });
     }
