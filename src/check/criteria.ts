@@ -16,6 +16,8 @@ export interface WatchCriteria {
   label?: string;
   /** Organization name for titles, e.g. "VšĮ Kauno klinikos". Not part of query_key. */
   organizationName?: string;
+  /** Municipality name for titles when no organization is chosen, e.g. "Kauno m.". Not part of query_key. */
+  municipalityName?: string;
 }
 
 /** The IPR summary query for a watch. Only these fields go into query_key. */

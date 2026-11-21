@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import { isAdminCommand, runAdminCommand } from "./admin";
 import { BotApi } from "./api";
 import * as t from "./texts";
+import { startWizard, wizardCallback, wizardText, type WizardCtx } from "./wizard";
 
 /** The parts of a Telegram Update this bot reads. */
 export interface Update {
@@ -31,11 +32,8 @@ export interface BotOptions {
   now?: number;
 }
 
-interface Ctx {
+interface Ctx extends WizardCtx {
   env: Env;
-  db: D1Database;
-  api: BotApi;
-  now: number;
 }
 
 export function isAdminChat(env: Env, chatId: number): boolean {
@@ -49,10 +47,12 @@ function parseCommand(text: string): string | null {
 }
 
 export async function handleUpdate(env: Env, update: Update, options: BotOptions = {}): Promise<void> {
+  const fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
   const ctx: Ctx = {
     env,
     db: env.DB,
-    api: new BotApi(options.fetch ?? ((input, init) => fetch(input, init)), env.TELEGRAM_BOT_TOKEN),
+    api: new BotApi(fetchFn, env.TELEGRAM_BOT_TOKEN),
+    fetch: fetchFn,
     now: options.now ?? Date.now(),
   };
   if (update.message) await onMessage(ctx, update.message);
@@ -70,10 +70,11 @@ async function onMessage(ctx: Ctx, message: Message): Promise<void> {
 
   if (command === "start") return ctx.api.send(chatId, t.START_TEXT, t.MENU);
   if (command === "pagalba" || command === "help" || text === t.BTN_HELP) return ctx.api.send(chatId, t.HELP_TEXT, t.MENU);
-  if (text === t.BTN_NEW) return ctx.api.send(chatId, t.NEW_WATCH_SOON, t.MENU);
+  if (text === t.BTN_NEW) return startWizard(ctx, chatId);
   if (text === t.BTN_LIST) return sendWatchList(ctx, chatId);
   if (command === "delete") return ctx.api.send(chatId, t.DELETE_ALL_ASK, t.DELETE_ALL_BUTTONS);
   if (command && admin && isAdminCommand(command)) return ctx.api.send(chatId, await runAdminCommand(ctx.db, command, ctx.now), t.MENU);
+  if (!command && text !== "" && (await wizardText(ctx, chatId, text))) return;
 
   return ctx.api.send(chatId, t.UNKNOWN_TEXT, t.MENU);
 }
@@ -102,6 +103,8 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
     await ctx.api.answer(query.id);
     return ctx.api.edit(chatId, messageId, t.DELETE_ALL_CANCELLED);
   }
+
+  if (data.startsWith("w:")) return wizardCallback(ctx, chatId, messageId, query.id, data);
 
   const m = /^(p|r|d|dy|dn):(\d{1,15})$/.exec(data);
   if (!m) return ctx.api.answer(query.id);

@@ -1,0 +1,653 @@
+import { isChildrenService, summaryQuery, type WatchCriteria } from "../check/criteria";
+import { escapeHtml, shortOrganization } from "../check/digest";
+import { vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
+import { canActivateMore, createWatch, WatchLimitError } from "../db/watches";
+import { IprClient, IprError } from "../ipr/client";
+import {
+  getInstitution,
+  getMunicipalities,
+  getProfessions,
+  institutionsFresh,
+  institutionsIn,
+  refreshInstitutions,
+  searchByName,
+} from "../ipr/reference";
+import { inlineKeyboard, type BotApi, type InlineKeyboardButton, type ReplyMarkup } from "./api";
+import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU } from "./texts";
+
+/** A wizard older than this must be started again. */
+export const WIZARD_TTL_MS = 60 * 60 * 1000;
+export const INSTITUTIONS_PER_PAGE = 8;
+export const SEARCH_RESULTS = 8;
+
+export type Step =
+  | "who"
+  | "specialty"
+  | "specialty_search"
+  | "municipality"
+  | "municipality_search"
+  | "institution"
+  | "institution_search"
+  | "until"
+  | "until_date"
+  | "confirm";
+
+const TYPING_STEPS: readonly Step[] = ["specialty_search", "municipality_search", "institution_search", "until_date"];
+
+const PREVIOUS: Record<Step, Step | null> = {
+  who: null,
+  specialty: "who",
+  specialty_search: "specialty",
+  municipality: "specialty",
+  municipality_search: "municipality",
+  institution: "municipality",
+  institution_search: "institution",
+  until: "institution",
+  until_date: "until",
+  confirm: "until",
+};
+
+const STEP_NUMBER: Record<Step, number> = {
+  who: 1,
+  specialty: 2,
+  specialty_search: 2,
+  municipality: 3,
+  municipality_search: 3,
+  institution: 4,
+  institution_search: 4,
+  until: 5,
+  until_date: 5,
+  confirm: 6,
+};
+
+/** Popular specialties: button text, short label for titles, profession code (verified against the professions list). */
+export const POPULAR_SPECIALTIES: { text: string; label: string; code: number }[] = [
+  { text: "Dermatologas (odos)", label: "Dermatologas", code: 221210 },
+  { text: "Akių gydytojas (oftalmologas)", label: "Akių gydytojas", code: 221228 },
+  { text: "Kardiologas (širdies)", label: "Kardiologas", code: 221221 },
+  { text: "Endokrinologas", label: "Endokrinologas", code: 221213 },
+  { text: "Neurologas", label: "Neurologas", code: 221227 },
+  { text: "Ortopedas traumatologas", label: "Ortopedas traumatologas", code: 221248 },
+  { text: "Ausų, nosies, gerklės (LOR)", label: "Ausų, nosies, gerklės gydytojas", code: 221230 },
+  { text: "Gastroenterologas", label: "Gastroenterologas", code: 221216 },
+  { text: "Urologas", label: "Urologas", code: 221249 },
+  { text: "Akušeris ginekologas", label: "Akušeris ginekologas", code: 221205 },
+];
+
+export const POPULAR_MUNICIPALITIES: { text: string; id: number }[] = [
+  { text: "Vilniaus m.", id: 66 },
+  { text: "Kauno m.", id: 6 },
+  { text: "Klaipėdos m.", id: 7 },
+  { text: "Šiaulių m.", id: 11 },
+  { text: "Panevėžio m.", id: 10 },
+  { text: "Alytaus m.", id: 2 },
+];
+
+type Org = [id: number, name: string, earliest: number, street?: string];
+
+interface WizardData {
+  child?: boolean;
+  professionCode?: number;
+  specialtyLabel?: string;
+  municipalityId?: number;
+  municipalityName?: string;
+  /** Institutions with free times now: [organizationId, name, earliest epoch ms, street if the name repeats], earliest first. */
+  orgs?: Org[];
+  /** The summary call failed, so orgs is unknown. */
+  orgsError?: boolean;
+  page?: number;
+  /** null = any institution. */
+  organizationId?: number | null;
+  organizationName?: string;
+  untilDate?: string | null;
+  /** Last search results as [callback value, button text]; undefined = nothing searched yet. */
+  found?: [string, string][];
+  /** One-line notice shown above the buttons (e.g. a date that could not be read). */
+  notice?: string;
+}
+
+interface State {
+  step: Step;
+  data: WizardData;
+  messageId: number | null;
+  updatedAt: number;
+}
+
+export interface WizardCtx {
+  db: D1Database;
+  api: BotApi;
+  fetch: typeof fetch;
+  now: number;
+}
+
+export const EXPIRED_TEXT = "⌛ Šis pasirinkimas nebegalioja. Pradėkite iš naujo – spauskite „➕ Naujas stebėjimas“ meniu apačioje.";
+export const CANCELLED_TEXT = "Gerai, atšaukiau. Naujo stebėjimo nekūriau.";
+export const NOTHING_FOUND = "Nieko neradau, pabandykite kitaip.";
+const DATE_HELP = "Pavyzdžiui: <i>15.12</i> arba <i>2027-03-15</i>.";
+
+// ---------- state ----------
+
+async function load(db: D1Database, chatId: number): Promise<State | null> {
+  const row = await db
+    .prepare(`SELECT step, data_json, message_id, updated_at FROM wizard_state WHERE chat_id = ?1`)
+    .bind(chatId)
+    .first<{ step: Step; data_json: string; message_id: number | null; updated_at: number }>();
+  if (!row) return null;
+  let data: WizardData;
+  try {
+    data = JSON.parse(row.data_json) as WizardData;
+  } catch {
+    data = {};
+  }
+  return { step: row.step, data, messageId: row.message_id, updatedAt: row.updated_at };
+}
+
+async function save(db: D1Database, chatId: number, step: Step, data: WizardData, messageId: number | null, now: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO wizard_state (chat_id, step, data_json, message_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(chat_id) DO UPDATE SET step = excluded.step, data_json = excluded.data_json, message_id = excluded.message_id, updated_at = excluded.updated_at`,
+    )
+    .bind(chatId, step, JSON.stringify(data), messageId, now)
+    .run();
+}
+
+async function clear(db: D1Database, chatId: number): Promise<void> {
+  await db.prepare(`DELETE FROM wizard_state WHERE chat_id = ?1`).bind(chatId).run();
+}
+
+const isExpired = (state: State, now: number) => now - state.updatedAt > WIZARD_TTL_MS;
+
+// ---------- formatting ----------
+
+const MONTHS_SHORT = ["saus.", "vas.", "kovo", "bal.", "geg.", "birž.", "liep.", "rugpj.", "rugs.", "spal.", "lapkr.", "gruod."];
+const longDate = new Intl.DateTimeFormat("lt-LT", { timeZone: "Europe/Vilnius", year: "numeric", month: "long", day: "numeric" });
+
+/** "gruod. 2 d." (Europe/Vilnius). */
+export function shortDay(ms: number): string {
+  const d = vilniusDate(ms);
+  return `${MONTHS_SHORT[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))} d.`;
+}
+
+/** "2026 m. gruodžio 2 d. 10:30" (Europe/Vilnius). */
+export function longDateTime(ms: number): string {
+  return `${longDate.format(ms)} ${vilniusTime(ms)}`;
+}
+
+/** "2026 m. gruodžio 15 d." for a YYYY-MM-DD date. */
+function longIsoDate(date: string): string {
+  return longDate.format(vilniusMidnight(date) + 12 * 3600_000);
+}
+
+const LONG_NAMES: [RegExp, string][] = [
+  [/Lietuvos sveikatos mokslų universiteto( ligoninė)?/iu, "LSMU"],
+  [/Vilniaus universiteto ligoninė/iu, "VUL"],
+];
+
+/** Organization name short enough for a button. */
+export function buttonName(name: string, max = 34): string {
+  let short = shortOrganization(name);
+  for (const [re, to] of LONG_NAMES) short = short.replace(re, to);
+  short = short.replace(/\s+/g, " ").trim();
+  return short.length > max ? short.slice(0, max - 1).trimEnd() + "…" : short;
+}
+
+/** "Gydytojas vaikų kardiologas" → "Vaikų kardiologas". */
+export function friendlyProfession(name: string): string {
+  const stripped = name.replace(/^Gydytojas,?\s+(?=\S)/u, "").replace(/\s+/g, " ").trim();
+  return stripped.charAt(0).toLocaleUpperCase("lt") + stripped.slice(1);
+}
+
+// ---------- dates ----------
+
+function addDays(date: string, days: number): string {
+  return new Date(Date.parse(date + "T00:00:00Z") + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function addMonths(date: string, months: number): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const target = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(d, lastDay));
+  return target.toISOString().slice(0, 10);
+}
+
+function validDate(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Reads "2027-03-15", "12-15", "15.12", "15.12.2026", "15 12" (also with "/").
+ * Without a year, a date already past this year means next year. `today` is YYYY-MM-DD.
+ */
+export function parseUntilDate(input: string, today: string): { date: string } | { error: "invalid" | "past" } {
+  const text = input.trim().replace(/\s+/g, " ").replace(/\.$/, "");
+  const year = Number(today.slice(0, 4));
+  let m: RegExpExecArray | null;
+  let parts: { y: number | null; m: number; d: number } | null = null;
+  if ((m = /^(\d{4})[-./ ](\d{1,2})[-./ ](\d{1,2})$/.exec(text))) parts = { y: +m[1]!, m: +m[2]!, d: +m[3]! };
+  else if ((m = /^(\d{1,2})-(\d{1,2})$/.exec(text))) parts = { y: null, m: +m[1]!, d: +m[2]! };
+  else if ((m = /^(\d{1,2})[./ ](\d{1,2})(?:[./ ](\d{4}))?$/.exec(text))) parts = { y: m[3] ? +m[3] : null, m: +m[2]!, d: +m[1]! };
+  if (!parts) return { error: "invalid" };
+
+  let date = validDate(parts.y ?? year, parts.m, parts.d);
+  if (date === null && parts.y === null) date = validDate(year + 1, parts.m, parts.d); // 29.02 of a leap year
+  if (date === null) return { error: "invalid" };
+  if (date < today) {
+    if (parts.y !== null) return { error: "past" };
+    date = validDate(year + 1, parts.m, parts.d);
+    if (date === null) return { error: "invalid" };
+  }
+  return { date };
+}
+
+// ---------- rendering ----------
+
+const btn = (text: string, data: string): InlineKeyboardButton => ({ text, callback_data: data });
+const NAV: InlineKeyboardButton[] = [btn("⬅️ Atgal", "w:back"), btn("✖️ Atšaukti", "w:x")];
+
+function header(step: Step): string {
+  return `<b>➕ Naujas stebėjimas</b> · ${STEP_NUMBER[step]} žingsnis iš 6\n\n`;
+}
+
+function placeLine(data: WizardData): string {
+  return `${escapeHtml(data.specialtyLabel ?? "")}, ${escapeHtml(data.municipalityName ?? "")}`;
+}
+
+function untilText(data: WizardData): string {
+  return data.untilDate ? `iki ${longIsoDate(data.untilDate)}` : "bet kada";
+}
+
+function render(step: Step, data: WizardData): { text: string; markup: ReplyMarkup } {
+  const rows: InlineKeyboardButton[][] = [];
+  let body = "";
+  const foundRows = () => (data.found ?? []).map(([value, text]) => [btn(text, value)]);
+  const foundNote = () => (data.found === undefined ? "" : data.found.length === 0 ? `\n\n${NOTHING_FOUND}` : "\n\nRadau – pasirinkite:");
+
+  switch (step) {
+    case "who":
+      body = "Kam ieškote vizito?";
+      rows.push([btn("👤 Suaugusiam", "w:who:a"), btn("🧒 Vaikui", "w:who:c")]);
+      break;
+
+    case "specialty":
+      body = "Pas kokį gydytoją norite patekti?\n\nJei reikiamo nėra sąraše, spauskite „🔎 Kitas gydytojas“.";
+      for (const s of POPULAR_SPECIALTIES) rows.push([btn(s.text, `w:sp:${s.code}`)]);
+      rows.push([btn("🔎 Kitas gydytojas", "w:sps")]);
+      break;
+
+    case "specialty_search":
+      body = "Parašykite gydytojo specialybę ar jos dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>psichiatras</i> arba <i>alergologas</i>." + foundNote();
+      rows.push(...foundRows());
+      break;
+
+    case "municipality": {
+      body = "Kuriame mieste ar rajone ieškoti?";
+      for (let i = 0; i < POPULAR_MUNICIPALITIES.length; i += 2) {
+        rows.push(POPULAR_MUNICIPALITIES.slice(i, i + 2).map((m) => btn(m.text, `w:mu:${m.id}`)));
+      }
+      rows.push([btn("🔎 Kita savivaldybė", "w:mus")]);
+      break;
+    }
+
+    case "municipality_search":
+      body = "Parašykite miesto ar rajono pavadinimą ar jo dalį.\nPavyzdžiui: <i>Utena</i> arba <i>Kauno r.</i>" + foundNote();
+      rows.push(...foundRows());
+      break;
+
+    case "institution": {
+      const orgs = data.orgs ?? [];
+      if (data.orgsError) {
+        body = `${placeLine(data)}\n\nDabar nepavyko gauti įstaigų sąrašo. Galite stebėti visas įstaigas arba susirasti savo įstaigą pagal pavadinimą.`;
+      } else if (orgs.length === 0) {
+        body = `${placeLine(data)}\n\nŠiuo metu laisvų laikų nėra. Bet aš vis tiek galiu stebėti ir pranešti, kai atsiras.\n\nPasirinkite, kurią įstaigą stebėti:`;
+      } else {
+        const pages = Math.ceil(orgs.length / INSTITUTIONS_PER_PAGE);
+        const page = Math.min(Math.max(data.page ?? 0, 0), pages - 1);
+        body = `${placeLine(data)}\n\nKurioje gydymo įstaigoje?\nPrie kiekvienos parašytas artimiausias laisvas laikas.`;
+        if (pages > 1) body += `\n\nPuslapis ${page + 1} iš ${pages}.`;
+        for (const [id, name, earliest, street] of orgs.slice(page * INSTITUTIONS_PER_PAGE, (page + 1) * INSTITUTIONS_PER_PAGE)) {
+          const label = street ? `${buttonName(name, 24)} (${buttonName(street, 20)})` : buttonName(name, 28);
+          rows.push([btn(`${label} · nuo ${shortDay(earliest)}`, `w:in:${id}`)]);
+        }
+        const pager: InlineKeyboardButton[] = [];
+        if (page > 0) pager.push(btn("◀️ Ankstesni", `w:pg:${page - 1}`));
+        if (page < pages - 1) pager.push(btn("Kiti ▶️", `w:pg:${page + 1}`));
+        if (pager.length) rows.push(pager);
+      }
+      rows.push([btn("🏥 Bet kuri įstaiga", "w:in:any")]);
+      rows.push([btn("🔎 Mano įstaigos nėra sąraše", "w:ins")]);
+      break;
+    }
+
+    case "institution_search":
+      body = `${placeLine(data)}\n\nParašykite įstaigos pavadinimą ar jo dalį.\nPavyzdžiui: <i>Santaros</i> arba <i>poliklinika</i>.` + foundNote();
+      rows.push(...foundRows());
+      break;
+
+    case "until":
+      body = "Iki kada jums tiktų vizitas?\nPranešiu tik apie laikus iki šios dienos.";
+      rows.push([btn("Bet kada", "w:un:any")], [btn("Per 2 savaites", "w:un:14d")], [btn("Per mėnesį", "w:un:1m")], [btn("Per 3 mėnesius", "w:un:3m")], [btn("✏️ Įvesti datą", "w:un:type")]);
+      break;
+
+    case "until_date":
+      body = `Parašykite datą, iki kurios jums tiktų vizitas, ir išsiųskite žinutę.\n${DATE_HELP}`;
+      break;
+
+    case "confirm":
+      body = [
+        "<b>Patikrinkite, ar viskas teisingai:</b>",
+        "",
+        `👤 Kam: ${data.child ? "vaikui" : "suaugusiam"}`,
+        `🩺 Gydytojas: ${escapeHtml(data.specialtyLabel ?? "")}`,
+        `📍 Vieta: ${escapeHtml(data.municipalityName ?? "")}`,
+        `🏥 Įstaiga: ${data.organizationId != null ? escapeHtml(shortOrganization(data.organizationName ?? "")) : "bet kuri"}`,
+        `🗓️ Iki: ${untilText(data)}`,
+      ].join("\n");
+      rows.push([btn("✅ Pradėti stebėti", "w:ok")]);
+      break;
+  }
+  if (data.notice) body += `\n\n⚠️ ${data.notice}`;
+  rows.push(NAV);
+  return { text: header(step) + body, markup: inlineKeyboard(rows) };
+}
+
+// ---------- flow ----------
+
+/** Shows a step: edits the wizard message in place, or (after the user typed something) replaces it with a new one at the bottom. */
+async function show(w: WizardCtx, chatId: number, state: State | null, step: Step, data: WizardData, fresh = false): Promise<void> {
+  const view = render(step, data);
+  let messageId = state?.messageId ?? null;
+  if (fresh || messageId === null) {
+    if (messageId !== null) await w.api.delete(chatId, messageId);
+    messageId = (await w.api.sendForId(chatId, view.text, view.markup)) ?? null;
+  } else {
+    await w.api.edit(chatId, messageId, view.text, view.markup);
+  }
+  const { notice: _notice, ...kept } = data;
+  await save(w.db, chatId, step, kept, messageId, w.now);
+}
+
+/** "➕ Naujas stebėjimas": checks the active-watch limit, then sends step 1. */
+export async function startWizard(w: WizardCtx, chatId: number): Promise<void> {
+  if (!(await canActivateMore(w.db, chatId))) return w.api.send(chatId, LIMIT_REACHED, MENU);
+  const old = await load(w.db, chatId);
+  if (old?.messageId != null) await w.api.delete(chatId, old.messageId);
+  await show(w, chatId, null, "who", {});
+}
+
+/** Typed text while a wizard is open. Returns false if the wizard does not take text now. */
+export async function wizardText(w: WizardCtx, chatId: number, text: string): Promise<boolean> {
+  const state = await load(w.db, chatId);
+  if (!state) return false;
+  if (isExpired(state, w.now)) {
+    await clear(w.db, chatId);
+    if (state.messageId !== null) await w.api.edit(chatId, state.messageId, EXPIRED_TEXT);
+    await w.api.send(chatId, EXPIRED_TEXT, MENU);
+    return true;
+  }
+  if (!TYPING_STEPS.includes(state.step)) return false;
+  const data = { ...state.data };
+
+  switch (state.step) {
+    case "specialty_search": {
+      let professions: { code: number; name: string }[];
+      try {
+        professions = await getProfessions(w.db, w.fetch, w.now);
+      } catch (error) {
+        if (!(error instanceof IprError)) throw error;
+        professions = POPULAR_SPECIALTIES.map((s) => ({ code: s.code, name: s.text }));
+      }
+      data.found = searchByName(professions, text, (p) => p.name, SEARCH_RESULTS).map((p) => [`w:sp:${p.code}`, friendlyProfession(p.name)]);
+      break;
+    }
+    case "municipality_search": {
+      let municipalities: { id: number; name: string }[];
+      try {
+        municipalities = await getMunicipalities(w.db, w.fetch, w.now);
+      } catch (error) {
+        if (!(error instanceof IprError)) throw error;
+        municipalities = POPULAR_MUNICIPALITIES.map((m) => ({ id: m.id, name: m.text }));
+      }
+      data.found = searchByName(municipalities, text, (m) => m.name, SEARCH_RESULTS).map((m) => [`w:mu:${m.id}`, m.name]);
+      break;
+    }
+    case "institution_search": {
+      let institutions = await institutionsIn(w.db, data.municipalityId!);
+      if (institutions.length === 0 && !(await institutionsFresh(w.db, w.now))) {
+        try {
+          await refreshInstitutions(w.db, w.fetch, w.now);
+          institutions = await institutionsIn(w.db, data.municipalityId!);
+        } catch (error) {
+          if (!(error instanceof IprError)) throw error;
+        }
+      }
+      const matches = searchByName(institutions, text, (i) => `${i.name} ${i.address ?? ""}`, SEARCH_RESULTS);
+      data.found = matches.map((i) => {
+        const street = i.address?.split(",").slice(1).join(",").trim() || i.address || "";
+        return [`w:in:${i.id}`, street ? `${buttonName(i.name, 26)} (${street.slice(0, 24)})` : buttonName(i.name)];
+      });
+      break;
+    }
+    case "until_date": {
+      const parsed = parseUntilDate(text, vilniusDate(w.now));
+      if ("error" in parsed) {
+        data.notice = parsed.error === "past" ? `Ši data jau praėjo. Parašykite šiandienos arba vėlesnę datą. ${DATE_HELP}` : `Nesupratau datos. ${DATE_HELP}`;
+        await show(w, chatId, state, "until_date", data, true);
+        return true;
+      }
+      data.untilDate = parsed.date;
+      await show(w, chatId, state, "confirm", data, true);
+      return true;
+    }
+  }
+  await show(w, chatId, state, state.step, data, true);
+  return true;
+}
+
+/** Loads the institutions with free times for the chosen specialty and municipality (one summary call). */
+async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
+  data.page = 0;
+  data.orgs = [];
+  data.orgsError = false;
+  try {
+    const { body } = await new IprClient({ fetch: w.fetch }).searchSummary(
+      summaryQuery({ municipalityId: data.municipalityId!, professionCode: data.professionCode! }),
+    );
+    const byOrg = new Map<number, Org>();
+    for (const g of body) {
+      if (!data.child && isChildrenService(g.healthcareServiceName)) continue;
+      const id = Number(g.organizationId);
+      if (!Number.isSafeInteger(id)) continue;
+      const prev = byOrg.get(id);
+      if (!prev || g.earliestTime < prev[2]) byOrg.set(id, [id, String(g.organizationName ?? prev?.[1] ?? id), g.earliestTime]);
+    }
+    data.orgs = [...byOrg.values()].sort((a, b) => a[2] - b[2]);
+    await disambiguate(w.db, data.orgs);
+  } catch (error) {
+    if (!(error instanceof IprError)) throw error;
+    data.orgsError = true;
+  }
+}
+
+/** Same name twice (one chain, several branches): append the street from the institutions table. */
+async function disambiguate(db: D1Database, orgs: Org[]): Promise<void> {
+  const counts = new Map<string, number>();
+  for (const [, name] of orgs) counts.set(buttonName(name, 28), (counts.get(buttonName(name, 28)) ?? 0) + 1);
+  for (const org of orgs) {
+    if ((counts.get(buttonName(org[1], 28)) ?? 0) < 2) continue;
+    const inst = await getInstitution(db, org[0]);
+    const street = inst?.address?.split(",").slice(1).join(",").trim();
+    if (street) org[3] = street;
+  }
+}
+
+/** Callback buttons with data "w:…". */
+export async function wizardCallback(w: WizardCtx, chatId: number, messageId: number, queryId: string, data: string): Promise<void> {
+  const state = await load(w.db, chatId);
+  if (!state || isExpired(state, w.now) || state.messageId !== messageId) {
+    if (state && isExpired(state, w.now)) await clear(w.db, chatId);
+    await w.api.answer(queryId);
+    return w.api.edit(chatId, messageId, EXPIRED_TEXT);
+  }
+  await w.api.answer(queryId);
+  const d: WizardData = { ...state.data, found: undefined };
+  const go = (step: Step) => show(w, chatId, state, step, d);
+  const [, action = "", arg = ""] = data.split(":");
+
+  switch (action) {
+    case "x":
+      await clear(w.db, chatId);
+      return w.api.edit(chatId, messageId, CANCELLED_TEXT);
+
+    case "back": {
+      const prev = PREVIOUS[state.step];
+      if (prev === null) {
+        await clear(w.db, chatId);
+        return w.api.edit(chatId, messageId, CANCELLED_TEXT);
+      }
+      return go(prev);
+    }
+
+    case "who":
+      if (state.step !== "who" || (arg !== "a" && arg !== "c")) return;
+      d.child = arg === "c";
+      // Who changed: the institution list (children's services filter) must be rebuilt.
+      d.orgs = undefined;
+      return go("specialty");
+
+    case "sps":
+      if (state.step !== "specialty") return;
+      return go("specialty_search");
+
+    case "sp": {
+      if (state.step !== "specialty" && state.step !== "specialty_search") return;
+      const code = Number(arg);
+      const popular = POPULAR_SPECIALTIES.find((s) => s.code === code);
+      let label = popular?.label;
+      if (!label) {
+        const professions = await getProfessions(w.db, w.fetch, w.now).catch(() => []);
+        const p = professions.find((x) => x.code === code);
+        if (!p) return go(state.step);
+        label = friendlyProfession(p.name);
+      }
+      d.professionCode = code;
+      d.specialtyLabel = label;
+      d.orgs = undefined;
+      return go("municipality");
+    }
+
+    case "mus":
+      if (state.step !== "municipality") return;
+      return go("municipality_search");
+
+    case "mu": {
+      if (state.step !== "municipality" && state.step !== "municipality_search") return;
+      const id = Number(arg);
+      let name = POPULAR_MUNICIPALITIES.find((m) => m.id === id)?.text;
+      if (!name) {
+        const all = await getMunicipalities(w.db, w.fetch, w.now).catch(() => []);
+        name = all.find((m) => m.id === id)?.name;
+        if (!name) return go(state.step);
+      }
+      d.municipalityId = id;
+      d.municipalityName = name;
+      await loadInstitutions(w, d);
+      return go("institution");
+    }
+
+    case "pg":
+      if (state.step !== "institution") return;
+      d.page = Number(arg) || 0;
+      return go("institution");
+
+    case "ins":
+      if (state.step !== "institution") return;
+      return go("institution_search");
+
+    case "in": {
+      if (state.step !== "institution" && state.step !== "institution_search") return;
+      if (d.municipalityId == null || d.professionCode == null) return go("who");
+      if (arg === "any") {
+        d.organizationId = null;
+        d.organizationName = undefined;
+        return go("until");
+      }
+      const id = Number(arg);
+      const fromList = d.orgs?.find(([orgId]) => orgId === id);
+      const name = fromList ? fromList[1] : (await getInstitution(w.db, id))?.name;
+      if (!Number.isSafeInteger(id) || !name) return go(state.step);
+      d.organizationId = id;
+      d.organizationName = name;
+      return go("until");
+    }
+
+    case "un": {
+      if (state.step !== "until") return;
+      const today = vilniusDate(w.now);
+      if (arg === "type") return go("until_date");
+      const until: Record<string, string | null> = { any: null, "14d": addDays(today, 14), "1m": addMonths(today, 1), "3m": addMonths(today, 3) };
+      if (!(arg in until)) return;
+      d.untilDate = until[arg]!;
+      return go("confirm");
+    }
+
+    case "ok":
+      if (state.step !== "confirm") return;
+      return finish(w, chatId, messageId, d);
+  }
+}
+
+/** Earliest free time known from step 4 for the chosen institution (or any), or null if none; undefined if unknown. */
+function earliestFor(d: WizardData): number | null | undefined {
+  if (d.orgsError) return undefined;
+  const orgs = d.orgs ?? [];
+  const list = d.organizationId != null ? orgs.filter(([id]) => id === d.organizationId) : orgs;
+  return list.length ? Math.min(...list.map(([, , t]) => t)) : null;
+}
+
+export function criteriaFromWizard(d: WizardData): WatchCriteria {
+  const criteria: WatchCriteria = {
+    municipalityId: d.municipalityId!,
+    professionCode: d.professionCode!,
+    paymentType: 0,
+    referralNeedType: 0,
+    label: d.specialtyLabel + (d.child ? " (vaikui)" : ""),
+    municipalityName: d.municipalityName,
+  };
+  if (d.organizationId != null) {
+    criteria.organizationId = d.organizationId;
+    criteria.organizationName = d.organizationName;
+  }
+  if (d.child) criteria.includeChildren = true;
+  return criteria;
+}
+
+async function finish(w: WizardCtx, chatId: number, messageId: number, d: WizardData): Promise<void> {
+  try {
+    await createWatch(w.db, { chatId, criteria: criteriaFromWizard(d), untilDate: d.untilDate ?? null }, w.now);
+  } catch (error) {
+    if (!(error instanceof WatchLimitError)) throw error;
+    await clear(w.db, chatId);
+    await w.api.edit(chatId, messageId, LIMIT_REACHED);
+    return w.api.send(chatId, "Pasirinkite, ką norite daryti, meniu apačioje 👇", MENU);
+  }
+  await clear(w.db, chatId);
+
+  const earliest = earliestFor(d);
+  const lines = ["✅ <b>Stebiu!</b>"];
+  if (earliest === null) lines.push("Laisvų laikų dabar nėra.");
+  else if (earliest !== undefined) {
+    if (d.untilDate && earliest > vilniusEndOfDay(d.untilDate)) {
+      lines.push(`Laisvų laikų iki jūsų pasirinktos datos dabar nėra (artimiausias – ${longDateTime(earliest)}).`);
+    } else {
+      lines.push(`Šiuo metu artimiausias laikas – ${longDateTime(earliest)}.`);
+    }
+  }
+  lines.push(`Pirmą pranešimą atsiųsiu per ${CHECK_INTERVAL_MINUTES} min., jei bus laikų.`);
+  await w.api.edit(chatId, messageId, lines.join("\n"));
+  await w.api.send(chatId, "Pasirinkite, ką norite daryti toliau, meniu apačioje 👇", MENU);
+}

@@ -20,6 +20,17 @@ export async function ensureUser(db: D1Database, chatId: number, isAdmin = false
     .run();
 }
 
+/** Whether the user may have one more active watch (admins are not limited). */
+export async function canActivateMore(db: D1Database, chatId: number): Promise<boolean> {
+  try {
+    await assertCanActivate(db, chatId);
+    return true;
+  } catch (error) {
+    if (error instanceof WatchLimitError) return false;
+    throw error;
+  }
+}
+
 async function assertCanActivate(db: D1Database, chatId: number): Promise<void> {
   const row = await db
     .prepare(
@@ -105,6 +116,7 @@ export async function deleteUserData(db: D1Database, chatId: number): Promise<vo
   await db.batch([
     db.prepare(`DELETE FROM notified WHERE watch_id IN (SELECT id FROM watches WHERE chat_id = ?1)`).bind(chatId),
     db.prepare(`DELETE FROM watches WHERE chat_id = ?1`).bind(chatId),
+    db.prepare(`DELETE FROM wizard_state WHERE chat_id = ?1`).bind(chatId),
     db.prepare(`DELETE FROM users WHERE chat_id = ?1`).bind(chatId),
   ]);
 }

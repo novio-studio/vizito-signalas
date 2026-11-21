@@ -21,13 +21,28 @@ export class BotApi {
   }
 
   async send(chatId: number, text: string, markup?: ReplyMarkup): Promise<void> {
-    await this.call("sendMessage", {
+    await this.sendForId(chatId, text, markup);
+  }
+
+  /** Sends a message and returns its message_id. */
+  async sendForId(chatId: number, text: string, markup?: ReplyMarkup): Promise<number | undefined> {
+    const result = await this.call<{ message_id?: number } | null>("sendMessage", {
       chat_id: chatId,
       text,
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
       ...(markup && { reply_markup: markup }),
     });
+    return typeof result?.message_id === "number" ? result.message_id : undefined;
+  }
+
+  /** Deletes a message; failures (too old, already gone) are ignored. */
+  async delete(chatId: number, messageId: number): Promise<void> {
+    try {
+      await this.call("deleteMessage", { chat_id: chatId, message_id: messageId });
+    } catch (error) {
+      if (!(error instanceof TelegramError)) throw error;
+    }
   }
 
   /** Replaces a message's text and inline buttons (none when markup is omitted). */

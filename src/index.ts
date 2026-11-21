@@ -3,6 +3,7 @@ import { runChecks } from "./check/run";
 import { seed, unseed } from "./dev/seed";
 import type { Env } from "./env";
 import { runProbe } from "./ipr/probe";
+import { maybeRefreshInstitutions } from "./ipr/refresh";
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
@@ -30,6 +31,6 @@ export default {
   },
 
   async scheduled(_controller, env, ctx): Promise<void> {
-    ctx.waitUntil(runChecks(env).then(() => undefined));
+    ctx.waitUntil(runChecks(env).then((report) => maybeRefreshInstitutions(env, report)));
   },
 } satisfies ExportedHandler<Env>;

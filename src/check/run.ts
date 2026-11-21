@@ -14,6 +14,8 @@ export const GROUP_START_COST = 4;
 export const MAX_SLOTS_PER_DIGEST = 5;
 export const CALENDAR_WINDOW_DAYS = 31;
 export const DAYS_WITH_SLOTS = 2;
+/** Summary groups (institution × service) whose calendars one search may open. */
+export const MAX_CALENDAR_GROUPS = 6;
 export const BACKOFF_MS = 30 * 60 * 1000;
 export const ALERT_AFTER_FAILURES = 4;
 const LOCK_TTL_MS = 10 * 60 * 1000;
@@ -109,7 +111,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
 
       let found: { slots: FoundSlot[]; earliest: number | null };
       try {
-        found = await searchGroup(client, watches, now);
+        found = await searchGroup(client, budget, watches, now);
       } catch (error) {
         if (error instanceof BudgetExceededError) {
           // Leave last_run_at untouched so this group goes first next run.
@@ -220,7 +222,12 @@ function toId(value: unknown): string | null {
 }
 
 /** One summary call, then calendar + first days only for summary groups that can still match. */
-async function searchGroup(client: IprClient, watches: WatchRow[], now: number): Promise<{ slots: FoundSlot[]; earliest: number | null }> {
+async function searchGroup(
+  client: IprClient,
+  budget: SubrequestBudget,
+  watches: WatchRow[],
+  now: number,
+): Promise<{ slots: FoundSlot[]; earliest: number | null }> {
   const criteria = watches[0]!.criteria;
   const { body: summary } = await client.searchSummary(summaryQuery(criteria));
 
@@ -235,9 +242,24 @@ async function searchGroup(client: IprClient, watches: WatchRow[], now: number):
     .sort((a, b) => a.earliestTime - b.earliestTime);
   const earliest = relevant.length ? relevant[0]!.earliestTime : null;
 
+  // A watch without organizationId gets every institution's groups in the municipality, so the
+  // number of calendar lookups is bounded: by the remaining budget (keeping one request per watch
+  // for its digest), by MAX_CALENDAR_GROUPS, and by stopping once later groups cannot matter.
+  const reserve = watches.length;
+  const frontierCutoff = watches.every((w) => w.frontier !== null) ? Math.max(...watches.map((w) => w.frontier!)) : null;
+  const firstDigestOnly = watches.every((w) => w.frontier === null);
+  const found: number[] = [];
+  let groupsLooked = 0;
+
   const slots: FoundSlot[] = [];
   for (const group of relevant) {
     if (furthestUntil !== null && vilniusDate(group.earliestTime) > furthestUntil) continue;
+    // Nothing from here on can be earlier than every watch's frontier.
+    if (frontierCutoff !== null && group.earliestTime >= frontierCutoff) break;
+    // No watch has been notified yet and we already hold enough slots earlier than anything later groups offer.
+    if (firstDigestOnly && found.length >= MAX_SLOTS_PER_DIGEST && found.sort((a, b) => a - b)[MAX_SLOTS_PER_DIGEST - 1]! <= group.earliestTime) break;
+    if (groupsLooked >= MAX_CALENDAR_GROUPS || budget.remaining - reserve < 2) break;
+    groupsLooked++;
     const leftBound = group.earliestTime;
     const windowEnd = leftBound + CALENDAR_WINDOW_DAYS * DAY_MS - 1;
     const rightBound = furthestUntil === null ? windowEnd : Math.min(windowEnd, vilniusEndOfDay(furthestUntil));
@@ -260,10 +282,12 @@ async function searchGroup(client: IprClient, watches: WatchRow[], now: number):
       .sort((a, b) => a - b)
       .slice(0, DAYS_WITH_SLOTS);
     for (const date of days) {
+      if (budget.remaining - reserve < 1) break;
       const { body } = await client.daySlots({ ...query, date });
       for (const slot of body) {
         if (slot.date < now || slot.date > rightBound) continue;
         slots.push({ slot, group, practitionerId: toId(slot.specialist?.id) ?? practitionerId });
+        found.push(slot.date);
       }
     }
   }

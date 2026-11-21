@@ -41,8 +41,6 @@ Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gyd
 
 Norėdami ištrinti visus savo duomenis, parašykite /delete.`;
 
-export const NEW_WATCH_SOON = "Naujo stebėjimo kūrimas jau visai netrukus atsiras čia. Ačiū už kantrybę! 🙏";
-
 export const NO_WATCHES = `Kol kas neturite jokių stebėjimų.
 
 Kai norėsite pradėti, spauskite „${BTN_NEW}“.`;
@@ -102,7 +100,9 @@ function criteriaOf(watch: Pick<WatchView, "criteria_json">): WatchCriteria | nu
 export function watchLabel(watch: Pick<WatchView, "id" | "criteria_json">): string {
   const criteria = criteriaOf(watch);
   const label = typeof criteria?.label === "string" && criteria.label.trim() !== "" ? criteria.label : `Stebėjimas Nr. ${watch.id}`;
-  return watchTitle(label, typeof criteria?.organizationName === "string" ? criteria.organizationName : null);
+  if (typeof criteria?.organizationName === "string") return watchTitle(label, criteria.organizationName);
+  // Any institution: "{specialty} · Kauno m." (no organization shortening for a place name).
+  return [label, typeof criteria?.municipalityName === "string" ? criteria.municipalityName.trim() : ""].filter((s) => s !== "").join(" · ");
 }
 
 export function watchCard(watch: WatchView, now: number): string {
