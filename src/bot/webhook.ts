@@ -1,5 +1,6 @@
 import { TelegramError } from "../check/telegram";
 import type { Env } from "../env";
+import { ADMIN_COMMAND_LIST } from "./admin";
 import { BotApi } from "./api";
 import { handleUpdate, type BotOptions, type Update } from "./handler";
 
@@ -43,13 +44,7 @@ const USER_COMMANDS = [
   { command: "pagalba", description: "Kaip tai veikia" },
   { command: "delete", description: "Ištrinti visus mano duomenis" },
 ];
-const ADMIN_EXTRA = [
-  { command: "stats", description: "Statistika" },
-  { command: "health", description: "Tikrinimo būklė" },
-  { command: "queue", description: "Tikrinimo eilė" },
-  { command: "pause", description: "Sustabdyti tikrinimą" },
-  { command: "resume", description: "Įjungti tikrinimą" },
-];
+const ADMIN_EXTRA = ADMIN_COMMAND_LIST.map((c) => ({ ...c }));
 
 /** DEV_MODE helper: points the bot's webhook at `<baseUrl>/telegram/webhook` and registers the command menus. */
 export async function setupWebhook(env: Env, baseUrl: string | null, fetchFn: typeof fetch = (i, init) => fetch(i, init)): Promise<Response> {

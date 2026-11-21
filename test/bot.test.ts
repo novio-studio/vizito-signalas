@@ -13,7 +13,13 @@ const ADMIN = 111;
 const ALICE = 222;
 const BOB = 333;
 const SECRET = "test_webhook-secret";
-const CRITERIA: WatchCriteria = { municipalityId: 6, organizationId: 1000097423, professionCode: 221210, label: "Dermatovenerologas" };
+const CRITERIA: WatchCriteria = {
+  municipalityId: 6,
+  organizationId: 1000097423,
+  professionCode: 221210,
+  label: "Dermatovenerologas",
+  organizationName: "VšĮ „Kauno klinikos“",
+};
 
 interface Call {
   method: string;
@@ -106,6 +112,29 @@ describe("messages", () => {
     expect(sent()[1]).toMatchObject({ text: texts.UNKNOWN_TEXT, reply_markup: texts.MENU });
   });
 
+  it("formats the last check time relative to now in Vilnius", () => {
+    const at = (local: string) => Date.parse(local + "+02:00");
+    const rel = (local: string) => texts.relativeVilniusTime(at(local), NOW);
+    expect(rel("2026-11-21T11:59:30")).toBe("ką tik");
+    expect(rel("2026-11-21T11:55:00")).toBe("prieš 5 min.");
+    expect(rel("2026-11-21T11:00:59")).toBe("prieš 59 min.");
+    expect(rel("2026-11-21T00:05:00")).toBe("šiandien 00:05");
+    expect(rel("2026-11-20T23:59:00")).toBe("vakar 23:59");
+    expect(rel("2026-11-20T00:00:00")).toBe("vakar 00:00");
+    expect(rel("2026-11-19T23:59:00")).toBe("lapkričio 19 d. 23:59");
+  });
+
+  it("uses the requested copy", () => {
+    expect(texts.START_TEXT).toContain("Užsiregistruoti reikės jums patiems e.sveikata svetainėje – aš tik pranešu, kad laikas atsirado.");
+    expect(texts.HELP_TEXT).toContain("(pvz. Safari ar Chrome)");
+    expect(texts.HELP_TEXT).toContain(
+      "Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.",
+    );
+    for (const text of (Object.values(texts) as unknown[]).filter((v): v is string => typeof v === "string")) {
+      expect(text).not.toMatch(/Jūs|Jum|pvz\.,|pvz\.\./);
+    }
+  });
+
   it("never mentions IPR in user-facing text", () => {
     for (const text of [texts.START_TEXT, texts.HELP_TEXT, texts.NO_WATCHES, texts.UNKNOWN_TEXT, texts.LIMIT_REACHED, texts.DELETE_ALL_ASK]) {
       expect(text).not.toMatch(/\bIPR\b/i);
@@ -120,11 +149,14 @@ describe("messages", () => {
     await db.prepare("UPDATE watches SET last_checked_at = ? WHERE id = ?").bind(NOW, a).run();
     await send(message(ALICE, texts.BTN_LIST));
     const [first, second] = sent();
-    expect(first.text).toContain("Dermatovenerologas");
-    expect(first.text).toContain("Iki 2026 m. gruodžio 15 d.");
-    expect(first.text).toContain("2026-11-21 12:00");
+    expect(first.text).toContain("<b>📌 Dermatovenerologas · Kauno klinikos</b>");
+    expect(first.text).toContain("🗓️ Iki 2026 m. gruodžio 15 d.");
+    expect(first.text).toContain("🕒 Tikrinta: ką tik");
+    expect(first.text).not.toContain("📅");
     expect(first.reply_markup.inline_keyboard[0].map((x: any) => x.callback_data)).toEqual([`p:${a}`, `d:${a}`]);
-    expect(second.text).toContain("Bet kuri data");
+    expect(second.text).toContain("🗓️ Bet kuri data");
+    expect(second.text).toContain(`<b>📌 Stebėjimas Nr. ${b} · Kauno klinikos</b>`);
+    expect(second.text).toContain("🕒 Dar netikrinta");
     expect(second.text).toContain("Pristabdyta");
     expect(second.reply_markup.inline_keyboard[0].map((x: any) => x.callback_data)).toEqual([`r:${b}`, `d:${b}`]);
   });
@@ -219,7 +251,7 @@ describe("/delete", () => {
 
 describe("admin commands", () => {
   it("behave as unknown commands for everyone except ADMIN_CHAT_ID", async () => {
-    for (const cmd of ["/stats", "/health", "/queue", "/pause", "/resume"]) await send(message(ALICE, cmd));
+    for (const cmd of ["/admin", "/stats", "/health", "/queue", "/pause", "/resume"]) await send(message(ALICE, cmd));
     expect(sent().every((m) => m.text === texts.UNKNOWN_TEXT)).toBe(true);
     expect(await row("SELECT value FROM settings WHERE key = 'checks_paused'")).toBeNull();
   });
@@ -228,6 +260,9 @@ describe("admin commands", () => {
     await ensureUser(db, ALICE, false, NOW);
     await createWatch(db, { chatId: ALICE, criteria: CRITERIA, untilDate: null }, NOW);
     await runChecks(env, { fetch: async () => Response.json({ data: [], links: {}, meta: {} }), now: NOW - 60_000, log: () => {} });
+
+    await send(message(ADMIN, "/admin"));
+    expect(sent().at(-1).text.match(/^\/\w+/gm)).toEqual(["/admin", "/stats", "/health", "/queue", "/pause", "/resume"]);
 
     await send(message(ADMIN, "/stats"));
     expect(sent().at(-1).text).toMatch(/Naudotojai: 2[\s\S]*aktyvūs 1[\s\S]*grupės \(aktyvios\): 1/);
@@ -270,7 +305,7 @@ describe("/dev/setup-webhook", () => {
     });
     expect(user!.body.commands.map((c: any) => c.command)).toEqual(["start", "pagalba", "delete"]);
     expect(admin!.body.scope).toEqual({ type: "chat", chat_id: ADMIN });
-    expect(admin!.body.commands.map((c: any) => c.command)).toEqual(["start", "pagalba", "delete", "stats", "health", "queue", "pause", "resume"]);
+    expect(admin!.body.commands.map((c: any) => c.command)).toEqual(["start", "pagalba", "delete", "admin", "stats", "health", "queue", "pause", "resume"]);
   });
 
   it("requires an https url", async () => {

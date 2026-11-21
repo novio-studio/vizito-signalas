@@ -81,7 +81,7 @@ async function onMessage(ctx: Ctx, message: Message): Promise<void> {
 async function sendWatchList(ctx: Ctx, chatId: number): Promise<void> {
   const watches = await listWatches(ctx.db, chatId);
   if (watches.length === 0) return ctx.api.send(chatId, t.NO_WATCHES, t.MENU);
-  for (const watch of watches) await ctx.api.send(chatId, t.watchCard(watch), t.watchButtons(watch));
+  for (const watch of watches) await ctx.api.send(chatId, t.watchCard(watch, ctx.now), t.watchButtons(watch));
 }
 
 async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
@@ -126,16 +126,16 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
       }
       const updated = (await getWatch(ctx.db, chatId, watchId)) ?? watch;
       await ctx.api.answer(query.id, action === "p" ? t.PAUSED_OK : t.RESUMED_OK);
-      return ctx.api.edit(chatId, messageId, t.watchCard(updated), t.watchButtons(updated));
+      return ctx.api.edit(chatId, messageId, t.watchCard(updated, ctx.now), t.watchButtons(updated));
     }
     case "d": {
-      const ask = t.deleteWatchAsk(watch);
+      const ask = t.deleteWatchAsk(watch, ctx.now);
       await ctx.api.answer(query.id);
       return ctx.api.edit(chatId, messageId, ask.text, ask.markup);
     }
     case "dn":
       await ctx.api.answer(query.id);
-      return ctx.api.edit(chatId, messageId, t.watchCard(watch), t.watchButtons(watch));
+      return ctx.api.edit(chatId, messageId, t.watchCard(watch, ctx.now), t.watchButtons(watch));
     case "dy":
       await deleteWatch(ctx.db, chatId, watchId);
       await ctx.api.answer(query.id);

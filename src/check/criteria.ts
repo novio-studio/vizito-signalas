@@ -14,6 +14,8 @@ export interface WatchCriteria {
   includeChildren?: boolean;
   /** Human label shown in notifications, e.g. "Dermatovenerologas". Not part of query_key. */
   label?: string;
+  /** Organization name for titles, e.g. "VšĮ Kauno klinikos". Not part of query_key. */
+  organizationName?: string;
 }
 
 /** The IPR summary query for a watch. Only these fields go into query_key. */

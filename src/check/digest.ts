@@ -56,6 +56,11 @@ export function shortOrganization(name: string): string {
   return cleaned;
 }
 
+/** "{doctor or specialty} · {short organization}"; either part may be empty. */
+export function watchTitle(label: string | null | undefined, organization: string | null | undefined): string {
+  return [label?.trim() ?? "", organization ? shortOrganization(organization) : ""].filter((s) => s !== "").join(" · ");
+}
+
 function surname(doctor: string | null): string {
   if (!doctor) return "";
   const parts = doctor.split(" ");
@@ -65,7 +70,7 @@ function surname(doctor: string | null): string {
 /** Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time. */
 export function digestMessage(slots: DigestSlot[], label: string): { text: string; buttons: InlineButton[] } {
   const orgs = [...new Set(slots.map((s) => s.organization).filter((o): o is string => !!o).map(shortOrganization))];
-  const header = [orgs.join(", "), label].filter((s) => s !== "").join(" · ");
+  const header = watchTitle(label, orgs.join(", "));
 
   const lines: string[] = [];
   let currentDay = "";
@@ -73,7 +78,7 @@ export function digestMessage(slots: DigestSlot[], label: string): { text: strin
     const day = vilniusDate(s.date);
     if (day !== currentDay) {
       if (currentDay) lines.push("");
-      lines.push(`📅 ${escapeHtml(lithuanianDay(s.date))}`);
+      lines.push(`🗓️ ${escapeHtml(lithuanianDay(s.date))}`);
       currentDay = day;
     } else {
       lines.push("");

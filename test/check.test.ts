@@ -147,7 +147,7 @@ describe("checking flow", () => {
     const msg = net.messages[0];
     expect(msg.chat_id).toBe(USER);
     expect(msg.text).toBe(
-      "🔔 Atsirado laisvų laikų\nKauno klinikos · Dermatovenerologas\n\n📅 2026 m. gruodžio 1 d., antradienis\n<b>09:40</b> – Ona Onaitė\n<i>Dermatovenerologija (Bendroji) II lygis · reikia siuntimo</i>\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
+      "🔔 Atsirado laisvų laikų\nDermatovenerologas · Kauno klinikos\n\n🗓️ 2026 m. gruodžio 1 d., antradienis\n<b>09:40</b> – Ona Onaitė\n<i>Dermatovenerologija (Bendroji) II lygis · reikia siuntimo</i>\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
     );
     expect(msg.parse_mode).toBe("HTML");
     expect(msg.text).not.toMatch(/IPR/i);
@@ -226,9 +226,9 @@ describe("checking flow", () => {
     expect(net.messages).toHaveLength(1);
     const { text, reply_markup } = net.messages[0];
     expect(text.match(/^<b>\d\d:\d\d<\/b> – /gm)).toEqual(["08:00", "09:00", "11:00", "12:00", "09:00"].map((t) => `<b>${t}</b> – `));
-    expect(text.match(/📅 .*/g)).toEqual(["📅 2026 m. gruodžio 1 d., antradienis", "📅 2026 m. gruodžio 2 d., trečiadienis"]);
+    expect(text.match(/🗓️ .*/g)).toEqual(["🗓️ 2026 m. gruodžio 1 d., antradienis", "🗓️ 2026 m. gruodžio 2 d., trečiadienis"]);
     expect(text).toContain("<b>08:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n<b>09:00</b>");
-    expect(text).toContain("<b>12:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n📅 2026 m. gruodžio 2 d.");
+    expect(text).toContain("<b>12:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n🗓️ 2026 m. gruodžio 2 d.");
     expect(text).not.toContain("10:00");
     expect(reply_markup.inline_keyboard.map((r: any[]) => (expect(r).toHaveLength(1), r[0].text))).toEqual([
       "Registruotis 08:00",
@@ -280,7 +280,7 @@ describe("checking flow", () => {
     await run();
     const { text, parse_mode } = net.messages[0];
     expect(parse_mode).toBe("HTML");
-    expect(text).toContain("Kauno klinikos · A&amp;B &lt;test&gt;\n");
+    expect(text).toContain("A&amp;B &lt;test&gt; · Kauno klinikos\n");
     expect(text).toContain("<b>10:00</b> – Ona &lt;b&gt; &amp; Co\n");
     expect(text).toContain("<i>Derma &lt;script&gt;&amp;amp;&lt;/script&gt; · reikia siuntimo</i>");
     expect(text.replace(/<\/?[bi]>/g, "")).not.toMatch(/[<>]/);
@@ -402,7 +402,7 @@ describe("checking flow", () => {
     expect(net.summaryCalls[0]!.url.searchParams.get("specialistId")).toBe("9000000001");
     expect(net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams.get("practitionerId")).toBe("9000000001");
     expect(net.messages).toHaveLength(1);
-    expect(net.messages[0].text).toContain("Kauno klinikos · Jonas Jonaitis\n");
+    expect(net.messages[0].text).toContain("Jonas Jonaitis · Kauno klinikos\n");
   });
 
   it("stops starting groups at the subrequest budget; deferred groups go first next run", async () => {

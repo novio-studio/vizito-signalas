@@ -3,22 +3,23 @@ import { createWatch, ensureUser } from "../db/watches";
 
 const KAUNAS_CITY = 6;
 const KAUNO_KLINIKOS = 1000097423;
+const ORG_NAME = "Kauno klinikos";
 
 /** The two acceptance watches from the project brief. */
 export const SEED_WATCHES: { label: string; criteria: WatchCriteria; untilDate: string | null }[] = [
   {
     label: "Jonas Jonaitis, Kauno klinikos, any date",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, specialistId: 9000000001, paymentType: 0, referralNeedType: 0, label: "Jonas Jonaitis" },
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, specialistId: 9000000001, paymentType: 0, referralNeedType: 0, label: "Jonas Jonaitis", organizationName: ORG_NAME },
     untilDate: null,
   },
   {
     label: "Vilnius cardiologist, adults, until 2027-03-31",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas" },
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas", organizationName: ORG_NAME },
     untilDate: "2027-03-15",
   },
   {
     label: "Vilnius cardiologist, adults, any date",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas" },
+    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas", organizationName: ORG_NAME },
     untilDate: null,
   },
 ];
@@ -42,6 +43,7 @@ export async function seed(db: D1Database, adminChatId: number, now = Date.now()
       .prepare(`SELECT id FROM watches WHERE chat_id = ?1 AND query_key = ?2 AND until_date IS ?3`)
       .bind(adminChatId, key, w.untilDate)
       .first<{ id: number }>();
+    if (existing) await db.prepare(`UPDATE watches SET criteria_json = ?1 WHERE id = ?2`).bind(JSON.stringify(w.criteria), existing.id).run();
     const id = existing?.id ?? (await createWatch(db, { chatId: adminChatId, criteria: w.criteria, untilDate: w.untilDate }, now));
     watches.push({ id, label: w.label, created: !existing });
   }

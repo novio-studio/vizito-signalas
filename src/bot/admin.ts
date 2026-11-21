@@ -4,8 +4,17 @@ import { GROUP_START_COST, SUBREQUEST_BUDGET } from "../check/run";
 import { DAY_MS, vilniusTime } from "../check/time";
 import { vilniusDateTime } from "./texts";
 
-export const ADMIN_COMMANDS = ["stats", "health", "queue", "pause", "resume"] as const;
-export type AdminCommand = (typeof ADMIN_COMMANDS)[number];
+/** Admin-only commands with their one-line descriptions (also used for the admin command menu). */
+export const ADMIN_COMMAND_LIST = [
+  { command: "admin", description: "Administratoriaus komandų sąrašas" },
+  { command: "stats", description: "Naudotojai, stebėjimai ir pranešimai per 24 val." },
+  { command: "health", description: "Paskutinis tikrinimas ir nepavykstančios grupės" },
+  { command: "queue", description: "Užklausų grupių tikrinimo eilė" },
+  { command: "pause", description: "Sustabdyti visą tikrinimą" },
+  { command: "resume", description: "Vėl įjungti tikrinimą" },
+] as const;
+export const ADMIN_COMMANDS = ADMIN_COMMAND_LIST.map((c) => c.command);
+export type AdminCommand = (typeof ADMIN_COMMAND_LIST)[number]["command"];
 
 export function isAdminCommand(command: string): command is AdminCommand {
   return (ADMIN_COMMANDS as readonly string[]).includes(command);
@@ -29,6 +38,8 @@ async function checksPaused(db: D1Database): Promise<boolean> {
 
 export async function runAdminCommand(db: D1Database, command: AdminCommand, now: number): Promise<string> {
   switch (command) {
+    case "admin":
+      return ["<b>🛠 Administratoriaus komandos</b>", ...ADMIN_COMMAND_LIST.map((c) => `/${c.command} – ${c.description}`)].join("\n");
     case "stats":
       return stats(db, now);
     case "health":
