@@ -1,5 +1,5 @@
 import type { WatchCriteria } from "../check/criteria";
-import { escapeHtml, watchTitle } from "../check/digest";
+import { criteriaTitle, escapeHtml } from "../check/digest";
 import { DAY_MS, vilniusDate, vilniusMidnight, vilniusTime } from "../check/time";
 import { MAX_ACTIVE_WATCHES, type WatchView } from "../db/watches";
 import { inlineKeyboard, type ReplyMarkup } from "./api";
@@ -96,13 +96,12 @@ function criteriaOf(watch: Pick<WatchView, "criteria_json">): WatchCriteria | nu
   }
 }
 
-/** "{doctor or specialty} · {short organization}", e.g. "Dermatovenerologas · Kauno klinikos". */
+/**
+ * "{doctor or specialty} · {short organization or municipality}", e.g. "Dermatovenerologas · Kauno klinikos";
+ * with a chosen service "Kardiologas (bendra konsultacija) · Kauno klinikos".
+ */
 export function watchLabel(watch: Pick<WatchView, "id" | "criteria_json">): string {
-  const criteria = criteriaOf(watch);
-  const label = typeof criteria?.label === "string" && criteria.label.trim() !== "" ? criteria.label : `Stebėjimas Nr. ${watch.id}`;
-  if (typeof criteria?.organizationName === "string") return watchTitle(label, criteria.organizationName);
-  // Any institution: "{specialty} · Kauno m." (no organization shortening for a place name).
-  return [label, typeof criteria?.municipalityName === "string" ? criteria.municipalityName.trim() : ""].filter((s) => s !== "").join(" · ");
+  return criteriaTitle(criteriaOf(watch), `Stebėjimas Nr. ${watch.id}`);
 }
 
 export function watchCard(watch: WatchView, now: number): string {

@@ -66,6 +66,30 @@ export async function createWatch(db: D1Database, watch: NewWatch, now = Date.no
   return row!.id;
 }
 
+/** What makes two watches the same: who/what, where, which services, children's flag. */
+function identity(c: WatchCriteria): string {
+  const ids = c.healthcareServiceIds?.length ? [...new Set(c.healthcareServiceIds.map(String))].sort() : null;
+  return JSON.stringify([c.specialistId ?? null, c.professionCode ?? null, c.organizationId ?? null, c.municipalityId, ids, c.includeChildren === true]);
+}
+
+/** The user's active or paused watch with the same criteria (see identity) and until date, if any. */
+export async function findDuplicateWatch(db: D1Database, chatId: number, criteria: WatchCriteria, untilDate: string | null): Promise<WatchView | null> {
+  const rows = await db
+    .prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 AND status IN ('active', 'paused') AND until_date IS ?2 ORDER BY id`)
+    .bind(chatId, untilDate)
+    .all<WatchView>();
+  const want = identity(criteria);
+  return (
+    rows.results.find((row) => {
+      try {
+        return identity(JSON.parse(row.criteria_json) as WatchCriteria) === want;
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
+}
+
 /** Pauses or resumes a user's watch. Resuming is subject to the active-watch limit. */
 export async function setWatchStatus(db: D1Database, chatId: number, watchId: number, status: "active" | "paused"): Promise<boolean> {
   if (status === "active") {

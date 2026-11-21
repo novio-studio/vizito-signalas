@@ -1,7 +1,7 @@
-import { isChildrenService, shortServiceName, summaryQuery, type WatchCriteria } from "../check/criteria";
+import { isChildrenService, isGeneralService, shortServiceName, summaryQuery, type WatchCriteria } from "../check/criteria";
 import { escapeHtml, shortDay, shortOrganization } from "../check/digest";
 import { vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
-import { canActivateMore, createWatch, WatchLimitError } from "../db/watches";
+import { canActivateMore, createWatch, findDuplicateWatch, WatchLimitError } from "../db/watches";
 import { IprClient, IprError } from "../ipr/client";
 import {
   getInstitution,
@@ -15,7 +15,7 @@ import {
 } from "../ipr/reference";
 import { getSpecialists, searchSpecialists } from "../ipr/specialists";
 import { inlineKeyboard, type BotApi, type InlineKeyboardButton, type ReplyMarkup } from "./api";
-import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU, watchLabel } from "./texts";
+import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU, watchButtons, watchCard, watchLabel } from "./texts";
 
 /** A wizard older than this must be started again. */
 export const WIZARD_TTL_MS = 60 * 60 * 1000;
@@ -131,8 +131,8 @@ export const POPULAR_MUNICIPALITIES: { text: string; id: number }[] = [
 type Org = [id: number, name: string, earliest: number, street?: string];
 /** One summary group (institution × service), children's filter applied. */
 type Group = [orgId: number, serviceId: number | string, serviceName: string, earliest: number, referral: 0 | 1, paid: 0 | 1];
-/** One "Kokios paslaugos reikia?" choice: service ids, short label, tags (" · reikia siuntimo"…), earliest. */
-type ServiceOption = [ids: (number | string)[], label: string, tags: string, earliest: number];
+/** One "Kokios paslaugos reikia?" choice: service ids, button label, tags, earliest, general consultation. */
+type ServiceOption = [ids: (number | string)[], label: string, referral: 0 | 1, paid: 0 | 1, earliest: number, general: 0 | 1];
 
 interface WizardData {
   child?: boolean;
@@ -195,6 +195,9 @@ export const DOCTOR_NO_SLOTS = "Šiuo metu pas šį gydytoją laisvų laikų nė
 /** Added to every search prompt: a new message is a new search, at any time. */
 const TYPE_AGAIN = "\nNeradote? Galite bet kada parašyti iš naujo.";
 export const SERVICE_HELP = "Jei nežinote – rinkitės bendrą konsultaciją (pirmoji sąraše).";
+export const SERVICE_HELP_NO_GENERAL = "Jei nežinote, kurios – rinkitės „Bet kuri paslauga“.";
+export const GENERAL_SERVICE = "Bendra konsultacija";
+export const DUPLICATE_WATCH = "Toks stebėjimas jau yra.";
 const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>gruodžio 15</i>.";
 
 // ---------- state ----------
@@ -252,14 +255,20 @@ export function buttonName(name: string, max = 34): string {
 
 export const LABEL_MAX = 40;
 
+/** Short name for buttons: shortOrganization without the part after the first comma and without parentheses. */
+export function cleanOrgName(name: string): string {
+  const short = shortOrganization(name);
+  return short.replace(/\s*\([^)]*\)/g, "").split(",")[0]!.trim() || short;
+}
+
 /**
- * "Kauno miesto poliklinika · Šilainių pl. 18" when a disambiguator is known. With a street, the name
- * loses everything after its first comma and any part in parentheses, and a long name is cut so the
+ * "Kauno miesto poliklinika · Šilainių pl. 18" when a disambiguator is known. The name always
+ * loses everything after its first comma and any part in parentheses; with a street, a long name is cut so the
  * label stays within LABEL_MAX characters (where at least 16 characters of the name remain).
  */
 export function orgLabel(name: string, street?: string): string {
-  if (!street) return buttonName(name, 28);
-  const base = shortOrganization(name).replace(/\s*\([^)]*\)/g, "").split(",")[0]!.trim() || shortOrganization(name);
+  const base = cleanOrgName(name);
+  if (!street) return buttonName(base, 28);
   const place = buttonName(street, 22);
   // A name of up to 24 characters stays whole; a longer one is cut so the label fits LABEL_MAX.
   const room = base.length <= 24 ? 24 : Math.max(16, LABEL_MAX - 3 - place.length);
@@ -483,9 +492,17 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
       const pages = Math.max(1, Math.ceil(services.length / SERVICES_PER_PAGE));
       const page = Math.min(Math.max(data.servicePage ?? 0, 0), pages - 1);
       const where = data.organizationId != null ? `\n🏥 ${escapeHtml(shortOrganization(data.organizationName ?? ""))}` : "";
-      body = `${placeLine(data)}${where}\n\nKokios paslaugos reikia?\nPrie kiekvienos parašytas artimiausias laisvas laikas.\n${SERVICE_HELP}`;
+      // A tag every choice has is said once in the text instead of on every button.
+      const allReferral = services.every((o) => o[2] === 1);
+      const allPaid = services.every((o) => o[3] === 1);
+      const help = services.some((o) => o[5] === 1) ? SERVICE_HELP : SERVICE_HELP_NO_GENERAL;
+      body = `${placeLine(data)}${where}\n\nKokios paslaugos reikia?\nPrie kiekvienos parašytas artimiausias laisvas laikas.\n${help}`;
+      if (allReferral) body += "\nVisoms paslaugoms reikia siuntimo.";
+      if (allPaid) body += "\nVisos paslaugos mokamos.";
       if (pages > 1) body += `\n\nPuslapis ${page + 1} iš ${pages}.`;
-      const texts = uniqueTexts(services.map(([, label, tags, earliest]) => `${label}${tags} · nuo ${shortDay(earliest)}`));
+      const texts = uniqueTexts(
+        services.map(([, label, referral, paid, earliest]) => `nuo ${shortDay(earliest)} · ${label}${referral && !allReferral ? " · reikia siuntimo" : ""}${paid && !allPaid ? " · mokamas" : ""}`),
+      );
       services.forEach((_, i) => {
         if (Math.floor(i / SERVICES_PER_PAGE) === page) rows.push([btn(texts[i]!, `w:sv:${i}`)]);
       });
@@ -718,7 +735,7 @@ async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
 async function disambiguate(w: WizardCtx, orgs: Org[]): Promise<void> {
   const groups = new Map<string, Org[]>();
   for (const org of orgs) {
-    const key = buttonName(org[1], 28);
+    const key = orgLabel(org[1]);
     groups.set(key, [...(groups.get(key) ?? []), org]);
   }
   const repeated = [...groups.values()].filter((g) => g.length > 1);
@@ -929,25 +946,31 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
   }
 }
 
+/** Button label of a service: "Bendra konsultacija" (+ " (vaikams)") for general ones, else the short name. */
+export function serviceButtonLabel(name: string): string {
+  if (!isGeneralService(name)) return shortServiceName(name);
+  return GENERAL_SERVICE + (isChildrenService(name) ? " (vaikams)" : "");
+}
+
 /**
  * The service step's choices for the chosen institution (or all for any institution): one per
- * healthcareServiceId; ids whose buttons would read the same (same name and tags, e.g. one service in
- * several institutions) share a choice. General consultations (no parentheses) first, then earliest.
+ * healthcareServiceId; ids whose buttons would read the same (same label and tags, e.g. one service in
+ * several institutions) share a choice. General consultations first, then by earliest time.
  */
 export function serviceOptions(groups: Group[], organizationId: number | null | undefined): ServiceOption[] {
-  const byLabel = new Map<string, { option: ServiceOption; general: boolean }>();
+  const byLabel = new Map<string, ServiceOption>();
   for (const [org, serviceId, name, earliest, referral, paid] of groups) {
     if (organizationId != null && org !== organizationId) continue;
-    const tags = (referral ? " · reikia siuntimo" : "") + (paid ? " · mokamas" : "");
-    const key = `${name}\u0000${tags}`;
-    const entry = byLabel.get(key);
-    if (!entry) byLabel.set(key, { option: [[serviceId], shortServiceName(name), tags, earliest], general: !name.includes("(") });
+    const label = serviceButtonLabel(name);
+    const key = `${label}\u0000${referral}${paid}`;
+    const option = byLabel.get(key);
+    if (!option) byLabel.set(key, [[serviceId], label, referral, paid, earliest, isGeneralService(name) ? 1 : 0]);
     else {
-      if (!entry.option[0].some((id) => String(id) === String(serviceId))) entry.option[0].push(serviceId);
-      entry.option[3] = Math.min(entry.option[3], earliest);
+      if (!option[0].some((id) => String(id) === String(serviceId))) option[0].push(serviceId);
+      option[4] = Math.min(option[4], earliest);
     }
   }
-  return [...byLabel.values()].sort((a, b) => Number(b.general) - Number(a.general) || a.option[3] - b.option[3]).map((e) => e.option);
+  return [...byLabel.values()].sort((a, b) => b[5] - a[5] || a[4] - b[4]);
 }
 
 /** After the institution: the service step, or straight to "until" when there is nothing to choose. */
@@ -1025,6 +1048,12 @@ export function criteriaFromWizard(d: WizardData): WatchCriteria {
 
 async function finish(w: WizardCtx, chatId: number, messageId: number, d: WizardData): Promise<void> {
   const criteria = criteriaFromWizard(d);
+  const duplicate = await findDuplicateWatch(w.db, chatId, criteria, d.untilDate ?? null);
+  if (duplicate) {
+    await clear(w.db, chatId);
+    await w.api.edit(chatId, messageId, DUPLICATE_WATCH);
+    return w.api.send(chatId, watchCard(duplicate, w.now), watchButtons(duplicate));
+  }
   let watchId: number;
   try {
     watchId = await createWatch(w.db, { chatId, criteria, untilDate: d.untilDate ?? null }, w.now);

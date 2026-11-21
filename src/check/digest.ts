@@ -1,3 +1,4 @@
+import type { WatchCriteria } from "./criteria";
 import type { InlineButton } from "./telegram";
 import { vilniusDate, vilniusTime } from "./time";
 
@@ -87,6 +88,28 @@ export function shortDay(ms: number): string {
   return `${MONTHS_SHORT[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))} d.`;
 }
 
+export const TITLE_MAX = 55;
+
+/**
+ * Watch title with a chosen service: "{specialty} ({service, lower-case first letter}) · {place}",
+ * the service trimmed with "…" so the whole title stays within TITLE_MAX characters.
+ */
+export function serviceTitle(label: string, service: string, place: string): string {
+  const svc = service.trim().charAt(0).toLocaleLowerCase("lt") + service.trim().slice(1);
+  const tail = place ? ` · ${place}` : "";
+  const room = TITLE_MAX - label.length - tail.length - 3;
+  const cut = svc.length <= room ? svc : svc.slice(0, Math.max(room - 1, 1)).trimEnd() + "…";
+  return `${label} (${cut})${tail}`;
+}
+
+/** The watch title for "✅ Stebiu!", "📋 Mano stebėjimai" and digests; `fallback` when the criteria carry no label. */
+export function criteriaTitle(c: Partial<WatchCriteria> | null, fallback = ""): string {
+  const label = typeof c?.label === "string" && c.label.trim() !== "" ? c.label.trim() : fallback;
+  const place = typeof c?.organizationName === "string" ? shortOrganization(c.organizationName) : typeof c?.municipalityName === "string" ? c.municipalityName.trim() : "";
+  if (c?.healthcareServiceIds?.length && typeof c.serviceLabel === "string" && c.serviceLabel.trim() !== "") return serviceTitle(label, c.serviceLabel, place);
+  return [label, place].filter((s) => s !== "").join(" · ");
+}
+
 /** "{doctor or specialty} · {short organization}"; either part may be empty. */
 export function watchTitle(label: string | null | undefined, organization: string | null | undefined): string {
   return [label?.trim() ?? "", organization ? shortOrganization(organization) : ""].filter((s) => s !== "").join(" · ");
@@ -98,19 +121,22 @@ function surname(doctor: string | null): string {
   return parts[parts.length - 1]!;
 }
 
-/**
- * Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time.
- * `anyInstitution`: the watch covers a whole municipality, so the header names the place and every slot its institution.
- */
-export function digestMessage(
-  slots: DigestSlot[],
-  label: string,
-  anyInstitution?: { place: string | null },
-): { text: string; buttons: InlineButton[] } {
+export interface DigestOptions {
+  /** The watch covers a whole municipality: the header names the place and every slot its institution. */
+  anyInstitution?: { place: string | null };
+  /** Ready header (the watch title), used instead of one built from the label. */
+  header?: string;
+  /** The watch has exactly one service: slots do not repeat its name. */
+  oneService?: boolean;
+}
+
+/** Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time. */
+export function digestMessage(slots: DigestSlot[], label: string, options: DigestOptions = {}): { text: string; buttons: InlineButton[] } {
+  const { anyInstitution } = options;
   const orgs = [...new Set(slots.map((s) => s.organization).filter((o): o is string => !!o).map(shortOrganization))];
-  const header = anyInstitution
-    ? [label.trim(), anyInstitution.place?.trim() ?? ""].filter((s) => s !== "").join(" · ")
-    : watchTitle(label, orgs.join(", "));
+  const header =
+    options.header ??
+    (anyInstitution ? [label.trim(), anyInstitution.place?.trim() ?? ""].filter((s) => s !== "").join(" · ") : watchTitle(label, orgs.join(", ")));
 
   const lines: string[] = [];
   let currentDay = "";
@@ -125,9 +151,11 @@ export function digestMessage(
     }
     const time = `<b>${vilniusTime(s.date)}</b>`;
     lines.push(s.doctor ? `${time} – ${escapeHtml(s.doctor)}` : time);
-    const tags = (s.referralRequired ? " · reikia siuntimo" : "") + (s.paid ? " · mokamas" : "");
-    const where = anyInstitution && s.organization ? `${shortOrganization(s.organization)} · ` : "";
-    lines.push(`<i>${escapeHtml(where + s.service)}${tags}</i>`);
+    const parts = [anyInstitution && s.organization ? shortOrganization(s.organization) : "", options.oneService ? "" : s.service];
+    if (s.referralRequired) parts.push("reikia siuntimo");
+    if (s.paid) parts.push("mokamas");
+    const detail = parts.filter((p) => p !== "").join(" · ");
+    if (detail) lines.push(`<i>${escapeHtml(detail)}</i>`);
   }
   const body = lines.join("\n");
 

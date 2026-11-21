@@ -59,6 +59,15 @@ export function wantsService(c: WatchCriteria, serviceId: number | string): bool
   return !c.healthcareServiceIds?.length || c.healthcareServiceIds.some((id) => String(id) === String(serviceId));
 }
 
+const GENERAL_PARENS = /^(suaugusiems|vaikams)$/iu;
+
+/** A general consultation: no parentheses, only "(Suaugusiems)"/"(Vaikams)" in them, or "Bendroji" anywhere. */
+export function isGeneralService(name: string): boolean {
+  if (/bendroji/iu.test(name)) return true;
+  const parts = [...name.matchAll(/\(([^)]*)\)/gu)].map((m) => m[1]!.trim());
+  return parts.every((p) => GENERAL_PARENS.test(p));
+}
+
 /** "Kardiologija (Elektrofiziologija: patikra) II lygis" → "Elektrofiziologija: patikra · II lygis"; other names unchanged. */
 export function shortServiceName(name: string): string {
   const m = /^[^(]+?\s*\((.+)\)\s*(\S.*)$/u.exec(name.trim());

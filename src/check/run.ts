@@ -2,7 +2,7 @@ import { BudgetExceededError, SubrequestBudget } from "../budget";
 import type { Env } from "../env";
 import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
 import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
-import { digestMessage, titleCaseName, type DigestSlot } from "./digest";
+import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { sendTelegram, TelegramError } from "./telegram";
 import { DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
 
@@ -364,8 +364,12 @@ function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof diges
     paid: isPaid(found),
   }));
   const anyInstitution = watch.criteria.organizationId == null && watch.criteria.specialistId == null;
-  const label = [watchLabel(watch, slots), watch.criteria.healthcareServiceIds?.length ? (watch.criteria.serviceLabel ?? "") : ""].filter((s) => s !== "").join(" · ");
-  return digestMessage(items, label, anyInstitution ? { place: watch.criteria.municipalityName ?? null } : undefined);
+  const oneService = !!watch.criteria.healthcareServiceIds?.length;
+  return digestMessage(items, watchLabel(watch, slots), {
+    anyInstitution: anyInstitution ? { place: watch.criteria.municipalityName ?? null } : undefined,
+    header: oneService && watch.criteria.serviceLabel ? criteriaTitle(watch.criteria) : undefined,
+    oneService,
+  });
 }
 
 async function notifyWatch(
