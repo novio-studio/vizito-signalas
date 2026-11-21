@@ -10,6 +10,10 @@ export interface WatchCriteria {
   paymentType?: number;
   /** 0 = no referral restriction. */
   referralNeedType?: number;
+  /** Only these summary groups (healthcareServiceId) count; null/absent = any service. Not part of query_key. */
+  healthcareServiceIds?: (number | string)[] | null;
+  /** Short service label for digest headers when healthcareServiceIds is set. Not part of query_key. */
+  serviceLabel?: string;
   /** Children's services are ignored unless this is true. */
   includeChildren?: boolean;
   /** Human label shown in notifications, e.g. "Dermatovenerologas". Not part of query_key. */
@@ -48,4 +52,15 @@ const CHILDREN = /vaikams|vaikų/iu;
 
 export function isChildrenService(name: string): boolean {
   return CHILDREN.test(name);
+}
+
+/** True when the watch takes slots of this healthcare service. */
+export function wantsService(c: WatchCriteria, serviceId: number | string): boolean {
+  return !c.healthcareServiceIds?.length || c.healthcareServiceIds.some((id) => String(id) === String(serviceId));
+}
+
+/** "Kardiologija (Elektrofiziologija: patikra) II lygis" → "Elektrofiziologija: patikra · II lygis"; other names unchanged. */
+export function shortServiceName(name: string): string {
+  const m = /^[^(]+?\s*\((.+)\)\s*(\S.*)$/u.exec(name.trim());
+  return m ? `${m[1]!.trim()} · ${m[2]!.trim()}` : name.trim();
 }

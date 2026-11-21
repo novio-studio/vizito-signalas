@@ -143,13 +143,17 @@ export interface SearchOptions<T> {
   trimEndings?: boolean;
   /** Names an exact match is checked against (default: the searched text itself). */
   exact?: (item: T) => string[];
+  /** The name as displayed; ranking (phrase tier, length, alphabet) uses it instead of the searched text. */
+  rankName?: (item: T) => string;
+  /** Items for which this is true rank above all others. */
+  first?: (item: T) => boolean;
 }
 
 /**
  * Items where every typed word starts some word of the name (case- and diacritic-insensitive), so
  * "urologas" finds "Urologas" but not "Neurologas". Typed words of 5+ letters lose their last two
  * letters so Lithuanian endings do not matter ("Utena" finds "Utenos"), unless trimEndings is false.
- * Ranking: exact match first, then names where a word starts with the whole query as typed, then the
+ * Ranking: `first` items above all, then exact match, then names where a word starts with the whole query as typed, then the
  * other matches; ties by shorter name, then alphabetically.
  */
 export function searchByName<T>(items: T[], query: string, name: (item: T) => string, limit = Infinity, options: SearchOptions<T> = {}): T[] {
@@ -157,18 +161,19 @@ export function searchByName<T>(items: T[], query: string, name: (item: T) => st
   if (typed.length === 0) return [];
   const words = options.trimEndings === false ? typed : typed.map((w) => (w.length >= 5 ? w.slice(0, -2) : w));
   const phrase = " " + typed.join(" ");
-  const scored: { item: T; tier: number; key: string }[] = [];
+  const scored: { item: T; boost: number; tier: number; key: string }[] = [];
   for (const item of items) {
     const n = normalize(name(item));
     const parts = n.split(WORD_SPLIT).filter((p) => p.length > 0);
     if (!words.every((w) => parts.some((p) => p.startsWith(w)))) continue;
-    const joined = parts.join(" ");
+    const shown = options.rankName ? normalize(options.rankName(item)) : n;
+    const joined = shown.split(WORD_SPLIT).filter((p) => p.length > 0).join(" ");
     const exactNames = options.exact ? options.exact(item).map((e) => normalize(e).split(WORD_SPLIT).filter((p) => p.length > 0).join(" ")) : [joined];
     const tier = exactNames.includes(typed.join(" ")) ? 0 : (" " + joined).includes(phrase) ? 1 : 2;
-    scored.push({ item, tier, key: n });
+    scored.push({ item, boost: options.first?.(item) ? 0 : 1, tier, key: shown });
   }
   return scored
-    .sort((a, b) => a.tier - b.tier || a.key.length - b.key.length || a.key.localeCompare(b.key, "lt"))
+    .sort((a, b) => a.boost - b.boost || a.tier - b.tier || a.key.length - b.key.length || a.key.localeCompare(b.key, "lt"))
     .slice(0, limit)
     .map((s) => s.item);
 }

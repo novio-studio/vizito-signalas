@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { queryKey, type WatchCriteria } from "../src/check/criteria";
+import { queryKey, shortServiceName, type WatchCriteria } from "../src/check/criteria";
 import { MAX_CALENDAR_GROUPS, runChecks } from "../src/check/run";
 import { handleUpdate, type Update } from "../src/bot/handler";
 import * as texts from "../src/bot/texts";
-import { CANCELLED_TEXT, DOCTOR_NO_SLOTS, DOCTOR_NOT_FOUND, DOCTORS_UNAVAILABLE, EXPIRED_TEXT, LOADING_SAVE, LOADING_SEARCH, LOADING_SLOTS, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
+import { CANCELLED_TEXT, orgLabel, SERVICE_HELP, DOCTOR_NO_SLOTS, DOCTOR_NOT_FOUND, DOCTORS_UNAVAILABLE, EXPIRED_TEXT, LOADING_SAVE, LOADING_SEARCH, LOADING_SLOTS, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { maybeRefreshInstitutions } from "../src/ipr/refresh";
@@ -24,6 +24,8 @@ interface SummaryRow {
   service: string;
   serviceId: number;
   earliest: number;
+  referral?: "T";
+  fund?: "M";
 }
 
 /** Fake Telegram + IPR. Records every request. */
@@ -90,8 +92,8 @@ class FakeNet {
             practitionerId: null,
             healthcareServiceId: s.serviceId,
             healthcareServiceName: s.service,
-            fundType: { type: "N", name: "Ligonių kasos" },
-            referralNeed: { type: "N", name: "Be siuntimo" },
+            fundType: { type: s.fund ?? "N" },
+            referralNeed: { type: s.referral ?? "N" },
             earliestTime: s.earliest,
             periodTimesCount: 2,
             appointmentMethodId: 1,
@@ -210,6 +212,7 @@ describe("new watch wizard", () => {
       municipalityName: "Kauno m.",
       organizationId: KK,
       organizationName: "Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos",
+      healthcareServiceIds: null,
     });
     expect(watch).toMatchObject({ until_date: "2026-12-05", status: "active", query_key: await queryKey(criteria) });
     expect(await state()).toBeNull();
@@ -230,6 +233,7 @@ describe("new watch wizard", () => {
     await press("w:mu:6");
     expect(buttons(net.last)[0]!.text).toBe("Vaikų klinika · nuo lapkr. 25 d.");
     await press("w:in:any");
+    await press("w:sv:any");
     await press("w:un:any");
     expect(net.last.text).toContain("👤 Kam: vaikui");
     expect(net.last.text).toContain("🏥 Įstaiga: bet kuri");
@@ -253,6 +257,7 @@ describe("new watch wizard", () => {
     expect(net.last.text).toContain("Šiuo metu laisvų laikų nėra. Bet aš vis tiek galiu stebėti");
     expect(buttons(net.last).map((b) => b.callback_data)).toEqual(["w:in:any", "w:ins", "w:back", "w:x"]);
     await press("w:in:any");
+    await press("w:sv:any");
     await press("w:un:3m");
     expect(net.last.text).toContain("🗓️ Iki: 2027 m. vasario 21 d.");
     await press("w:ok");
@@ -333,7 +338,7 @@ describe("new watch wizard", () => {
     await say("sanciu");
     wizardMessageId = (await state())!.message_id;
     expect(net.ipr("/api/searchesNew/institutions")).toHaveLength(1); // empty table → refreshed on demand
-    expect(buttonFor(net.last, "Šančių šeimos klinika · Kranto g. 1")!.callback_data).toBe("w:in:555");
+    expect(buttonFor(net.last, "Šančių šeimos klinika · Kranto g. 1 · nuo gruod. 2 d.")!.callback_data).toBe("w:in:555");
     await say("santaros"); // a Vilnius institution is not offered in Kaunas
     wizardMessageId = (await state())!.message_id;
     expect(net.last.text).toContain(NOTHING_FOUND);
@@ -530,6 +535,7 @@ describe("wizard specialties and clinic names", () => {
     await press("w:sp:221257");
     await press("w:mu:6");
     await press("w:in:any");
+    await press("w:sv:any");
     await press("w:un:any");
     expect(net.last.text).toContain("🩺 Gydytojas: Vaikų kardiologas");
     await press("w:ok");
@@ -595,7 +601,7 @@ describe("wizard specialties and clinic names", () => {
     await press("w:ins");
     await say("kauno miesto");
     const found = buttons(net.last).filter((b) => b.callback_data.startsWith("w:in:")).map((b) => b.text);
-    expect(found.sort()).toEqual(["Kauno miesto poliklinika · Pramonės pr. 31", "Kauno miesto poliklinika · Šilainių pl. 18"]);
+    expect(found).toEqual(["Kauno miesto poliklinika · Šilainių pl. 18 · nuo gruod. 2 d.", "Kauno miesto poliklinika · Pramonės pr. 31 · nuo gruod. 2 d."]);
   });
 });
 
@@ -614,7 +620,7 @@ describe("wizard loading feedback", () => {
     expect(methods.slice(0, 3)).toEqual(["answerCallbackQuery", "editMessageText", "ipr"]);
     const placeholder = calls[1]!.body;
     expect(placeholder).toMatchObject({ message_id: wizardMessageId, reply_markup: { inline_keyboard: [] } });
-    expect(placeholder.text).toBe("<b>➕ Naujas stebėjimas</b> · 4 žingsnis iš 6\n\n" + LOADING_SLOTS);
+    expect(placeholder.text).toBe("<b>➕ Naujas stebėjimas</b> · 4 žingsnis iš 7\n\n" + LOADING_SLOTS);
     expect(methods[methods.length - 1]).toBe("editMessageText");
     expect(calls[calls.length - 1]!.body.text).toContain("Kurioje gydymo įstaigoje?");
   });
@@ -641,12 +647,13 @@ describe("wizard loading feedback", () => {
     await press("w:sp:221210");
     await press("w:mu:6");
     await press("w:in:any");
+    await press("w:sv:any");
     await press("w:un:any");
     const from = net.calls.length;
     await press("w:ok");
     const calls = tgSince(from);
     expect(calls[0]![0]).toBe("answerCallbackQuery");
-    expect(calls[1]).toEqual(["editMessageText", "<b>➕ Naujas stebėjimas</b> · 6 žingsnis iš 6\n\n" + LOADING_SAVE]);
+    expect(calls[1]).toEqual(["editMessageText", "<b>➕ Naujas stebėjimas</b> · 7 žingsnis iš 7\n\n" + LOADING_SAVE]);
     expect(calls[2]![1]).toContain("Stebiu!");
   });
 });
@@ -973,8 +980,201 @@ describe("search refinement and paging", () => {
     await press("w:sp:221227");
     await press("w:mu:6");
     await press("w:in:any");
+    await press("w:sv:any");
     await press("w:un:any");
     await press("w:ok");
     expect(net.tg("editMessageText").pop().text.split("\n").slice(0, 2)).toEqual(["✅ <b>Stebiu!</b>", "Neurologas · Kauno m."]);
+  });
+});
+
+describe("healthcare service step", () => {
+  const EP = "Kardiologija (Elektrofiziologija: implantuojamųjų prietaisų patikra) II lygis";
+  const KK_CARDIO: SummaryRow[] = [
+    { org: KK, name: "Kauno klinikos", service: EP, serviceId: 31, earliest: lt("2026-12-17T09:00") },
+    { org: KK, name: "Kauno klinikos", service: "Kardiologija", serviceId: 32, earliest: lt("2027-01-05T10:00"), referral: "T" },
+    { org: KK, name: "Kauno klinikos", service: "Kardiologija (Echokardiografija)", serviceId: 33, earliest: lt("2026-12-20T08:00") },
+    { org: 555, name: "VšĮ Šančių šeimos klinika", service: "Kardiologija", serviceId: 34, earliest: lt("2026-12-01T08:00") },
+  ];
+  const serviceButtons = () => buttons(net.last).filter((b) => b.callback_data.startsWith("w:sv:"));
+  const savedCriteria = async () => JSON.parse((await row<{ criteria_json: string }>("SELECT criteria_json FROM watches"))!.criteria_json) as WatchCriteria;
+
+  async function toInstitution(summary = KK_CARDIO) {
+    net.summary = summary;
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221221");
+    await press("w:mu:6");
+  }
+
+  it("short service label: 'Profession (Detail) Level' → 'Detail · Level', anything else unchanged", () => {
+    expect(shortServiceName(EP)).toBe("Elektrofiziologija: implantuojamųjų prietaisų patikra · II lygis");
+    expect(shortServiceName("Kardiologija")).toBe("Kardiologija");
+    expect(shortServiceName("Kardiologija (Echokardiografija)")).toBe("Kardiologija (Echokardiografija)");
+  });
+
+  it("several services: step 5 of 7, general consultation first, then by date; a specific one is stored", async () => {
+    await toInstitution();
+    await press("w:in:" + KK);
+    expect(net.last.text).toContain("5 žingsnis iš 7");
+    expect(net.last.text).toContain("Kokios paslaugos reikia?");
+    expect(net.last.text).toContain(SERVICE_HELP);
+    expect(serviceButtons().map((b) => [b.text, b.callback_data])).toEqual([
+      ["Kardiologija · reikia siuntimo · nuo saus. 5 d.", "w:sv:0"],
+      ["Elektrofiziologija: implantuojamųjų prietaisų patikra · II lygis · nuo gruod. 17 d.", "w:sv:1"],
+      ["Kardiologija (Echokardiografija) · nuo gruod. 20 d.", "w:sv:2"],
+      ["✅ Bet kuri paslauga", "w:sv:any"],
+    ]);
+    await press("w:sv:0");
+    expect(net.last.text).toContain("6 žingsnis iš 7");
+    await press("w:back");
+    expect(net.last.text).toContain("Kokios paslaugos reikia?");
+    await press("w:sv:0");
+    await press("w:un:any");
+    expect(net.last.text).toContain("7 žingsnis iš 7");
+    expect(net.last.text).toContain("🔬 Paslauga: Kardiologija");
+    await press("w:ok");
+    expect(await savedCriteria()).toMatchObject({ organizationId: KK, healthcareServiceIds: [32], serviceLabel: "Kardiologija", label: "Kardiologas" });
+    const done = net.tg("editMessageText").pop().text;
+    expect(done).toContain("Kardiologas · Kauno klinikos"); // title unchanged
+    expect(done).toContain("Šiuo metu artimiausias laikas – 2027 m. sausio 5 d. 10:00.");
+  });
+
+  it("'Bet kuri paslauga': no service filter, earliest of all services", async () => {
+    await toInstitution();
+    await press("w:in:" + KK);
+    await press("w:sv:any");
+    await press("w:un:any");
+    expect(net.last.text).toContain("🔬 Paslauga: bet kuri");
+    await press("w:ok");
+    const criteria = await savedCriteria();
+    expect(criteria.healthcareServiceIds).toBeNull();
+    expect(criteria.serviceLabel).toBeUndefined();
+    expect(net.tg("editMessageText").pop().text).toContain("2026 m. gruodžio 17 d. 09:00");
+  });
+
+  it("one service only: the step is skipped and the counter shows 6 steps", async () => {
+    await toInstitution();
+    await press("w:in:555");
+    expect(net.last.text).toContain("Iki kada");
+    expect(net.last.text).toContain("5 žingsnis iš 6");
+    await press("w:back");
+    expect(net.last.text).toContain("Kurioje gydymo įstaigoje?");
+    await press("w:in:555");
+    await press("w:un:any");
+    expect(net.last.text).toContain("6 žingsnis iš 6");
+    expect(net.last.text).toContain("🔬 Paslauga: bet kuri");
+    await press("w:ok");
+    expect((await savedCriteria()).healthcareServiceIds).toBeNull();
+  });
+
+  it("doctor branch never shows the service step", async () => {
+    net.summary = KK_CARDIO;
+    await maybeRefreshInstitutions(env, { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 }, { fetch: net.fetch, now: NOW, log: () => {} });
+    net.specialists = [{ id: 7, fullName: "", spcAsmVardas: "ONA", spcAsmPavarde: "ONAITĖ", institution: { istgId: KK } }];
+    await start();
+    await press("w:who:a");
+    await press("w:spd");
+    await press("w:mu:6");
+    await say("klinikos");
+    wizardMessageId = (await state())!.message_id;
+    await press("w:di:" + KK);
+    await say("onaite");
+    wizardMessageId = (await state())!.message_id;
+    await press("w:dr:7");
+    expect(net.last.text).toContain("Iki kada");
+    expect(net.last.text).toContain("6 žingsnis iš 7");
+  });
+
+  it("pages services 8 per page", async () => {
+    net.summary = Array.from({ length: 10 }, (_, i) => ({ org: KK, name: "Kauno klinikos", service: `Kardiologija (Tyrimas ${i})`, serviceId: 300 + i, earliest: lt("2026-12-01T08:00") + i * 86_400_000 }));
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221221");
+    await press("w:mu:6");
+    await press("w:in:" + KK);
+    expect(serviceButtons().filter((b) => b.callback_data !== "w:sv:any")).toHaveLength(8);
+    expect(net.last.text).toContain("Puslapis 1 iš 2.");
+    await press("w:svp:1");
+    expect(serviceButtons().map((b) => b.text)).toEqual(["Kardiologija (Tyrimas 8) · nuo gruod. 9 d.", "Kardiologija (Tyrimas 9) · nuo gruod. 10 d.", "✅ Bet kuri paslauga"]);
+    await press("w:sv:9");
+    await press("w:un:any");
+    expect(net.last.text).toContain("🔬 Paslauga: Kardiologija (Tyrimas 9)");
+  });
+
+  it("any institution: services from all institutions, same name and tags share one button", async () => {
+    await toInstitution([...KK_CARDIO, { org: 556, name: "Kita klinika", service: EP, serviceId: 35, earliest: lt("2027-03-15T08:00") }]);
+    await press("w:in:any");
+    expect(serviceButtons().map((b) => b.text)).toEqual([
+      "Kardiologija · nuo gruod. 1 d.",
+      "Kardiologija · reikia siuntimo · nuo saus. 5 d.",
+      "Elektrofiziologija: implantuojamųjų prietaisų patikra · II lygis · nuo gruod. 15 d.",
+      "Kardiologija (Echokardiografija) · nuo gruod. 20 d.",
+      "✅ Bet kuri paslauga",
+    ]);
+    await press("w:sv:2");
+    await press("w:un:any");
+    await press("w:ok");
+    expect((await savedCriteria()).healthcareServiceIds).toEqual([31, 35]);
+  });
+
+  describe("check flow", () => {
+    beforeEach(async () => {
+      net.summary = KK_CARDIO;
+      await ensureUser(db, USER, false, NOW);
+    });
+    const base: WatchCriteria = { municipalityId: 6, organizationId: KK, professionCode: 221221, label: "Kardiologas", organizationName: "Kauno klinikos" };
+    const opened = () => net.ipr("/api/appointments/dates/public").map((c) => Number(c.url.searchParams.get("healthCareServiceId")));
+
+    it("only the chosen services' summary groups are opened; the digest header names the service", async () => {
+      await createWatch(db, { chatId: USER, criteria: { ...base, healthcareServiceIds: [31], serviceLabel: shortServiceName(EP) }, untilDate: null }, NOW);
+      const report = await runChecks(env, { fetch: net.fetch, now: NOW, log: () => {} });
+      expect(opened()).toEqual([31]);
+      expect(report.subrequests).toBe(1 + 2 + 1);
+      const digest = net.tg("sendMessage")[0];
+      expect(digest.text.split("\n")[1]).toBe("Kardiologas · Elektrofiziologija: implantuojamųjų prietaisų patikra · II lygis · Kauno klinikos");
+      expect(digest.reply_markup.inline_keyboard).toHaveLength(1);
+    });
+
+    it("watches sharing one summary: each gets only its own services", async () => {
+      await createWatch(db, { chatId: USER, criteria: { ...base, healthcareServiceIds: [32], serviceLabel: "Kardiologija" }, untilDate: null }, NOW);
+      await createWatch(db, { chatId: USER, criteria: { ...base, healthcareServiceIds: null }, untilDate: null }, NOW);
+      await runChecks(env, { fetch: net.fetch, now: NOW, log: () => {} });
+      expect(net.ipr("/api/searches/appointments/times")).toHaveLength(1);
+      expect(opened().sort()).toEqual([31, 32, 33]);
+      const [first, second] = net.tg("sendMessage");
+      expect(first.text.split("\n")[1]).toBe("Kardiologas · Kardiologija · Kauno klinikos");
+      expect(first.reply_markup.inline_keyboard).toHaveLength(1);
+      expect(first.text).toContain("<i>Kardiologija · reikia siuntimo</i>");
+      expect(second.text.split("\n")[1]).toBe("Kardiologas · Kauno klinikos");
+      expect(second.reply_markup.inline_keyboard).toHaveLength(3);
+    });
+  });
+});
+
+describe("institution search ranking and labels", () => {
+  it("ranks by the displayed short name, not the long official name", () => {
+    const items = ["Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos", "VšĮ Klinikų poliklinika"];
+    expect(searchByName(items, "klinik", (n) => n)).toEqual([items[1], items[0]]);
+    expect(searchByName(items, "klinik", (n) => n, Infinity, { rankName: (n) => (n.includes("Kauno klinikos") ? "Kauno klinikos" : n) })).toEqual([items[0], items[1]]);
+    expect(searchByName(items, "klinik", (n) => n, Infinity, { first: (n) => n === items[0] })).toEqual([items[0], items[1]]);
+  });
+
+  it("institutions with times for the chosen profession come first and show their earliest date", async () => {
+    net.summary = [{ org: 1359175020, name: "VšĮ Kauno miesto poliklinika", service: "Konsultacija", serviceId: 41, earliest: lt("2026-12-03T08:00") }];
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221210");
+    await press("w:mu:6");
+    await press("w:ins");
+    await say("poliklinika");
+    const found = buttons(net.last).filter((b) => b.callback_data.startsWith("w:in:"));
+    expect(found[0]).toEqual({ text: "Kauno miesto poliklinika · Pramonės pr. 31 · nuo gruod. 3 d.", callback_data: "w:in:1359175020" });
+    expect(found.slice(1).map((b) => b.text).sort()).toEqual(["Kauno miesto poliklinika · Šilainių pl. 18", "Žaliakalnio poliklinika · Kovo 11-osios g. 5", "Žaliakalnio poliklinika · Savanorių pr. 1"]);
+  });
+
+  it("with a street, the name drops the part after a comma and in parentheses", () => {
+    expect(orgLabel("VšĮ Sveikatos centras, Kauno filialas (buvęs Medikas)", "Laisvės al. 1")).toBe("Sveikatos centras · Laisvės al. 1");
+    expect(orgLabel("UAB Labai ilgas klinikos pavadinimas be kablelio", "Gedimino pr. 1").length).toBeLessThanOrEqual(40);
+    expect(orgLabel("Šančių klinika (filialas)")).toBe("Šančių klinika (filialas)"); // no street: parentheses kept
   });
 });

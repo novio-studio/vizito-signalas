@@ -1,4 +1,4 @@
-import { isChildrenService, summaryQuery, type WatchCriteria } from "../check/criteria";
+import { isChildrenService, shortServiceName, summaryQuery, type WatchCriteria } from "../check/criteria";
 import { escapeHtml, shortDay, shortOrganization } from "../check/digest";
 import { vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
 import { canActivateMore, createWatch, WatchLimitError } from "../db/watches";
@@ -21,6 +21,7 @@ import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU, watchLabel } from "./texts
 export const WIZARD_TTL_MS = 60 * 60 * 1000;
 export const INSTITUTIONS_PER_PAGE = 8;
 export const SEARCH_RESULTS = 8;
+export const SERVICES_PER_PAGE = 8;
 
 export type Step =
   | "who"
@@ -30,6 +31,7 @@ export type Step =
   | "municipality_search"
   | "institution"
   | "institution_search"
+  | "service"
   | "doctor_institution"
   | "doctor"
   | "until"
@@ -46,6 +48,7 @@ const PREVIOUS: Record<Step, Step | null> = {
   municipality_search: "municipality",
   institution: "municipality",
   institution_search: "institution",
+  service: "institution",
   doctor_institution: "municipality",
   doctor: "doctor_institution",
   until: "institution",
@@ -53,7 +56,11 @@ const PREVIOUS: Record<Step, Step | null> = {
   confirm: "until",
 };
 
-const previousStep = (step: Step, data: WizardData): Step | null => (step === "until" && data.byDoctor ? "doctor" : PREVIOUS[step]);
+function previousStep(step: Step, data: WizardData): Step | null {
+  if (step !== "until") return PREVIOUS[step];
+  if (data.byDoctor) return "doctor";
+  return data.services && data.services.length > 1 ? "service" : "institution";
+}
 
 const STEP_NUMBER: Record<Step, number> = {
   who: 1,
@@ -63,17 +70,23 @@ const STEP_NUMBER: Record<Step, number> = {
   municipality_search: 3,
   institution: 4,
   institution_search: 4,
+  service: 5,
   doctor_institution: 4,
   doctor: 5,
-  until: 5,
-  until_date: 5,
-  confirm: 6,
+  until: 6,
+  until_date: 6,
+  confirm: 7,
 };
 
-/** The doctor branch has one step more (institution, then doctor). */
+/**
+ * Both branches have 7 steps (specialty: institution, then service; doctor: institution, then doctor).
+ * When the service step was skipped (one service only), the specialty branch counts 6.
+ */
 function stepNumber(step: Step, data: WizardData): [number, number] {
-  if (!data.byDoctor) return [STEP_NUMBER[step], 6];
-  return [step === "until" || step === "until_date" ? 6 : step === "confirm" ? 7 : STEP_NUMBER[step], 7];
+  if (data.byDoctor) return [step === "doctor" ? 5 : STEP_NUMBER[step], 7];
+  const skipped = data.services !== undefined && data.services.length <= 1;
+  if (skipped && STEP_NUMBER[step] > 5) return [STEP_NUMBER[step] - 1, 6];
+  return [STEP_NUMBER[step], 7];
 }
 
 interface Specialty {
@@ -116,6 +129,10 @@ export const POPULAR_MUNICIPALITIES: { text: string; id: number }[] = [
 ];
 
 type Org = [id: number, name: string, earliest: number, street?: string];
+/** One summary group (institution × service), children's filter applied. */
+type Group = [orgId: number, serviceId: number | string, serviceName: string, earliest: number, referral: 0 | 1, paid: 0 | 1];
+/** One "Kokios paslaugos reikia?" choice: service ids, short label, tags (" · reikia siuntimo"…), earliest. */
+type ServiceOption = [ids: (number | string)[], label: string, tags: string, earliest: number];
 
 interface WizardData {
   child?: boolean;
@@ -125,6 +142,14 @@ interface WizardData {
   municipalityName?: string;
   /** Institutions with free times now: [organizationId, name, earliest epoch ms, street if the name repeats], earliest first. */
   orgs?: Org[];
+  /** Summary groups behind `orgs`, for the service step. */
+  groups?: Group[];
+  /** Choices of the service step for the chosen institution; undefined = not reached yet. */
+  services?: ServiceOption[];
+  servicePage?: number;
+  /** null = any service. */
+  healthcareServiceIds?: (number | string)[] | null;
+  serviceLabel?: string;
   /** The summary call failed, so orgs is unknown. */
   orgsError?: boolean;
   page?: number;
@@ -169,6 +194,7 @@ export const DOCTORS_UNAVAILABLE = "Dabar nepavyko gauti šios įstaigos gydytoj
 export const DOCTOR_NO_SLOTS = "Šiuo metu pas šį gydytoją laisvų laikų nėra – pranešiu, kai atsiras.";
 /** Added to every search prompt: a new message is a new search, at any time. */
 const TYPE_AGAIN = "\nNeradote? Galite bet kada parašyti iš naujo.";
+export const SERVICE_HELP = "Jei nežinote – rinkitės bendrą konsultaciją (pirmoji sąraše).";
 const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>gruodžio 15</i>.";
 
 // ---------- state ----------
@@ -224,9 +250,20 @@ export function buttonName(name: string, max = 34): string {
   return short.length > max ? short.slice(0, max - 1).trimEnd() + "…" : short;
 }
 
-/** "Kauno miesto poliklinika · Šilainių pl. 18" when a disambiguator is known. */
-function orgLabel(name: string, street?: string): string {
-  return street ? `${buttonName(name, 24)} · ${buttonName(street, 22)}` : buttonName(name, 28);
+export const LABEL_MAX = 40;
+
+/**
+ * "Kauno miesto poliklinika · Šilainių pl. 18" when a disambiguator is known. With a street, the name
+ * loses everything after its first comma and any part in parentheses, and a long name is cut so the
+ * label stays within LABEL_MAX characters (where at least 16 characters of the name remain).
+ */
+export function orgLabel(name: string, street?: string): string {
+  if (!street) return buttonName(name, 28);
+  const base = shortOrganization(name).replace(/\s*\([^)]*\)/g, "").split(",")[0]!.trim() || shortOrganization(name);
+  const place = buttonName(street, 22);
+  // A name of up to 24 characters stays whole; a longer one is cut so the label fits LABEL_MAX.
+  const room = base.length <= 24 ? 24 : Math.max(16, LABEL_MAX - 3 - place.length);
+  return `${buttonName(base, room)} · ${place}`;
 }
 
 /** Telegram buttons must never look the same: later repeats get " (2)", " (3)", … */
@@ -441,6 +478,25 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
       rows.push(...foundRows());
       break;
 
+    case "service": {
+      const services = data.services ?? [];
+      const pages = Math.max(1, Math.ceil(services.length / SERVICES_PER_PAGE));
+      const page = Math.min(Math.max(data.servicePage ?? 0, 0), pages - 1);
+      const where = data.organizationId != null ? `\n🏥 ${escapeHtml(shortOrganization(data.organizationName ?? ""))}` : "";
+      body = `${placeLine(data)}${where}\n\nKokios paslaugos reikia?\nPrie kiekvienos parašytas artimiausias laisvas laikas.\n${SERVICE_HELP}`;
+      if (pages > 1) body += `\n\nPuslapis ${page + 1} iš ${pages}.`;
+      const texts = uniqueTexts(services.map(([, label, tags, earliest]) => `${label}${tags} · nuo ${shortDay(earliest)}`));
+      services.forEach((_, i) => {
+        if (Math.floor(i / SERVICES_PER_PAGE) === page) rows.push([btn(texts[i]!, `w:sv:${i}`)]);
+      });
+      const pager: InlineKeyboardButton[] = [];
+      if (page > 0) pager.push(btn("◀️ Ankstesni", `w:svp:${page - 1}`));
+      if (page < pages - 1) pager.push(btn("Kiti ▶️", `w:svp:${page + 1}`));
+      if (pager.length) rows.push(pager);
+      rows.push([btn("✅ Bet kuri paslauga", "w:sv:any")]);
+      break;
+    }
+
     case "doctor_institution":
       body =
         `${escapeHtml(data.municipalityName ?? "")}\n\nParašykite gydymo įstaigos pavadinimą ar jo dalį ir išsiųskite žinutę.\nPavyzdžiui: <i>Kauno klinikos</i> arba <i>poliklinika</i>.` +
@@ -474,6 +530,7 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
               `🩺 Gydytojas: ${escapeHtml(data.specialtyLabel ?? "")}`,
               `📍 Vieta: ${escapeHtml(data.municipalityName ?? "")}`,
               `🏥 Įstaiga: ${data.organizationId != null ? escapeHtml(shortOrganization(data.organizationName ?? "")) : "bet kuri"}`,
+              `🔬 Paslauga: ${data.healthcareServiceIds?.length ? escapeHtml(data.serviceLabel ?? "") : "bet kuri"}`,
             ]),
         `🗓️ Iki: ${untilText(data)}`,
       ].join("\n");
@@ -593,10 +650,19 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
           if (!(error instanceof IprError)) throw error;
         }
       }
+      // Institutions with free times for the chosen profession (specialty branch) go first and say so.
+      const withTimes = new Map((state.step === "institution_search" ? (data.orgs ?? []) : []).map(([id, , earliest]) => [id, earliest]));
       const matches = searchByName(institutions, text, (i) => `${i.name} ${i.address ?? ""}`, Infinity, {
         exact: (i) => [i.name, shortOrganization(i.name)],
+        rankName: (i) => shortOrganization(i.name),
+        first: (i) => withTimes.has(i.id),
       });
-      const texts = uniqueTexts(matches.map((i) => orgLabel(i.name, streetOf(i.address))));
+      const when = (id: number) => {
+        if (!withTimes.has(id)) return "";
+        const earliest = withTimes.get(id)!;
+        return Number.isFinite(earliest) ? ` · nuo ${shortDay(earliest)}` : " · yra laikų";
+      };
+      const texts = uniqueTexts(matches.map((i) => orgLabel(i.name, streetOf(i.address)) + when(i.id)));
       data.found = matches.map((i, k) => [prefix + i.id, texts[k]!]);
       break;
     }
@@ -620,6 +686,8 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
 async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
   data.page = 0;
   data.orgs = [];
+  data.groups = [];
+  data.services = undefined;
   data.orgsError = false;
   try {
     const { body } = await new IprClient({ fetch: w.fetch }).searchSummary(
@@ -630,6 +698,7 @@ async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
       if (!data.child && isChildrenService(g.healthcareServiceName)) continue;
       const id = Number(g.organizationId);
       if (!Number.isSafeInteger(id)) continue;
+      data.groups.push([id, g.healthcareServiceId, String(g.healthcareServiceName), g.earliestTime, g.referralNeed?.type === "T" ? 1 : 0, g.fundType?.type === "M" ? 1 : 0]);
       const prev = byOrg.get(id);
       if (!prev || g.earliestTime < prev[2]) byOrg.set(id, [id, String(g.organizationName ?? prev?.[1] ?? id), g.earliestTime]);
     }
@@ -789,7 +858,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       if (arg === "any") {
         d.organizationId = null;
         d.organizationName = undefined;
-        return go("until");
+        return toService(d, go);
       }
       const id = Number(arg);
       const fromList = d.orgs?.find(([orgId]) => orgId === id);
@@ -797,6 +866,25 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       if (!Number.isSafeInteger(id) || !name) return go(state.step);
       d.organizationId = id;
       d.organizationName = name;
+      return toService(d, go);
+    }
+
+    case "svp":
+      if (state.step !== "service") return;
+      d.servicePage = Number(arg) || 0;
+      return go("service");
+
+    case "sv": {
+      if (state.step !== "service" || !d.services) return;
+      if (arg === "any") {
+        d.healthcareServiceIds = null;
+        d.serviceLabel = undefined;
+        return go("until");
+      }
+      const option = d.services[Number(arg)];
+      if (!option) return go("service");
+      d.healthcareServiceIds = option[0];
+      d.serviceLabel = option[1];
       return go("until");
     }
 
@@ -841,9 +929,46 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
   }
 }
 
-/** Earliest free time known from step 4 for the chosen institution (or any), or null if none; undefined if unknown. */
+/**
+ * The service step's choices for the chosen institution (or all for any institution): one per
+ * healthcareServiceId; ids whose buttons would read the same (same name and tags, e.g. one service in
+ * several institutions) share a choice. General consultations (no parentheses) first, then earliest.
+ */
+export function serviceOptions(groups: Group[], organizationId: number | null | undefined): ServiceOption[] {
+  const byLabel = new Map<string, { option: ServiceOption; general: boolean }>();
+  for (const [org, serviceId, name, earliest, referral, paid] of groups) {
+    if (organizationId != null && org !== organizationId) continue;
+    const tags = (referral ? " · reikia siuntimo" : "") + (paid ? " · mokamas" : "");
+    const key = `${name}\u0000${tags}`;
+    const entry = byLabel.get(key);
+    if (!entry) byLabel.set(key, { option: [[serviceId], shortServiceName(name), tags, earliest], general: !name.includes("(") });
+    else {
+      if (!entry.option[0].some((id) => String(id) === String(serviceId))) entry.option[0].push(serviceId);
+      entry.option[3] = Math.min(entry.option[3], earliest);
+    }
+  }
+  return [...byLabel.values()].sort((a, b) => Number(b.general) - Number(a.general) || a.option[3] - b.option[3]).map((e) => e.option);
+}
+
+/** After the institution: the service step, or straight to "until" when there is nothing to choose. */
+function toService(d: WizardData, go: (step: Step) => Promise<void>): Promise<void> {
+  d.services = d.groups ? serviceOptions(d.groups, d.organizationId) : [];
+  d.servicePage = 0;
+  d.healthcareServiceIds = null;
+  d.serviceLabel = undefined;
+  return go(d.services.length > 1 ? "service" : "until");
+}
+
+/** Earliest free time known from step 4 for the chosen institution (or any) and service, or null if none; undefined if unknown. */
 function earliestFor(d: WizardData): number | null | undefined {
   if (d.orgsError) return undefined;
+  if (d.groups) {
+    const ids = d.healthcareServiceIds?.map(String);
+    const times = d.groups
+      .filter(([org, serviceId]) => (d.organizationId == null || org === d.organizationId) && (!ids || ids.includes(String(serviceId))))
+      .map(([, , , t]) => t);
+    return times.length ? Math.min(...times) : null;
+  }
   const orgs = d.orgs ?? [];
   const list = d.organizationId != null ? orgs.filter(([id]) => id === d.organizationId) : orgs;
   return list.length ? Math.min(...list.map(([, , t]) => t)) : null;
@@ -887,7 +1012,9 @@ export function criteriaFromWizard(d: WizardData): WatchCriteria {
     referralNeedType: 0,
     label: d.specialtyLabel + (d.child && !isChildrenProfession(d.specialtyLabel ?? "") ? " (vaikui)" : ""),
     municipalityName: d.municipalityName,
+    healthcareServiceIds: d.healthcareServiceIds?.length ? d.healthcareServiceIds : null,
   };
+  if (d.healthcareServiceIds?.length && d.serviceLabel) criteria.serviceLabel = d.serviceLabel;
   if (d.organizationId != null) {
     criteria.organizationId = d.organizationId;
     criteria.organizationName = d.organizationName;

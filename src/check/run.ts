@@ -1,7 +1,7 @@
 import { BudgetExceededError, SubrequestBudget } from "../budget";
 import type { Env } from "../env";
 import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
-import { isChildrenService, summaryQuery, type WatchCriteria } from "./criteria";
+import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
 import { digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { sendTelegram, TelegramError } from "./telegram";
 import { DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
@@ -239,6 +239,8 @@ async function searchGroup(
   const relevant = summary
     .filter((g) => criteria.organizationId == null || Number(g.organizationId) === criteria.organizationId)
     .filter((g) => wantChildren || !isChildrenService(g.healthcareServiceName))
+    // Watches sharing this summary may each want other services: keep the groups at least one of them takes.
+    .filter((g) => watches.some((w) => wantsService(w.criteria, g.healthcareServiceId)))
     .sort((a, b) => a.earliestTime - b.earliestTime);
   const earliest = relevant.length ? relevant[0]!.earliestTime : null;
 
@@ -296,6 +298,7 @@ async function searchGroup(
 
 function matches(watch: WatchRow, found: FoundSlot): boolean {
   if (isChildrenService(found.group.healthcareServiceName) && watch.criteria.includeChildren !== true) return false;
+  if (!wantsService(watch.criteria, found.group.healthcareServiceId)) return false;
   if (watch.until_date !== null && found.slot.date > vilniusEndOfDay(watch.until_date)) return false;
   if (watch.frontier !== null && found.slot.date >= watch.frontier) return false;
   if (watch.criteria.specialistId != null && found.practitionerId !== String(watch.criteria.specialistId)) return false;
@@ -361,7 +364,8 @@ function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof diges
     paid: isPaid(found),
   }));
   const anyInstitution = watch.criteria.organizationId == null && watch.criteria.specialistId == null;
-  return digestMessage(items, watchLabel(watch, slots), anyInstitution ? { place: watch.criteria.municipalityName ?? null } : undefined);
+  const label = [watchLabel(watch, slots), watch.criteria.healthcareServiceIds?.length ? (watch.criteria.serviceLabel ?? "") : ""].filter((s) => s !== "").join(" · ");
+  return digestMessage(items, label, anyInstitution ? { place: watch.criteria.municipalityName ?? null } : undefined);
 }
 
 async function notifyWatch(
