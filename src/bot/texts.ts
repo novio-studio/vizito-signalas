@@ -1,10 +1,10 @@
 import type { WatchCriteria } from "../check/criteria";
 import { criteriaTitle, escapeHtml } from "../check/digest";
-import { DAY_MS, vilniusDate, vilniusMidnight, vilniusTime } from "../check/time";
+import { CHECK_INTERVAL_MIN, DAY_MS, vilniusDate, vilniusMidnight, vilniusTime } from "../check/time";
 import { MAX_ACTIVE_WATCHES, type WatchView } from "../db/watches";
 import { inlineKeyboard, type ReplyMarkup } from "./api";
 
-export const CHECK_INTERVAL_MINUTES = 15;
+export const CHECK_INTERVAL_MINUTES = CHECK_INTERVAL_MIN;
 
 export const BTN_NEW = "➕ Naujas stebėjimas";
 export const BTN_LIST = "📋 Mano stebėjimai";
@@ -114,7 +114,9 @@ export function watchCard(watch: WatchView, now: number): string {
   // Noon avoids any edge of the day when formatting in Vilnius time.
   lines.push(watch.until_date ? `🗓️ Iki ${dateInWords(watch.until_date)}` : "🗓️ Bet kuri data");
   lines.push(watch.status === "active" ? "✅ Stebima" : watch.status === "expired" ? "⌛ Baigėsi" : "⏸ Pristabdyta");
-  lines.push(watch.last_checked_at ? `🕒 Tikrinta: ${relativeVilniusTime(watch.last_checked_at, now)}` : "🕒 Dar netikrinta");
+  if (watch.status !== "expired") {
+    lines.push(watch.last_checked_at ? `🕒 Tikrinta: ${relativeVilniusTime(watch.last_checked_at, now)}` : "🕒 Dar netikrinta");
+  }
   if (watch.status === "active" && watch.last_status && watch.last_status !== "ok") {
     lines.push("⚠️ Paskutinį kartą patikrinti nepavyko – bandysiu dar kartą.");
   }

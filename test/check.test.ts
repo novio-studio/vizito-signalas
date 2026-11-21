@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { queryKey, type WatchCriteria } from "../src/check/criteria";
 import { digestMessage, escapeHtml, lithuanianDay, shortOrganization, titleCaseName, type DigestSlot } from "../src/check/digest";
+import { limitConcurrency } from "../src/budget";
+import { runAdminCommand } from "../src/bot/admin";
 import { GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
 import { vilniusEndOfDay } from "../src/check/time";
 import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, setWatchStatus, WatchLimitError } from "../src/db/watches";
@@ -443,6 +445,136 @@ describe("checking flow", () => {
     await db.prepare("INSERT INTO settings (key, value) VALUES ('check_lock', ?)").bind(String(NOW - 60_000)).run();
     expect(await run()).toMatchObject({ skipped: "locked" });
     expect((await run({ now: NOW + 11 * 60_000 })).skipped).toBeUndefined();
+  });
+});
+
+describe("spreading and skipping", () => {
+  const MIN = 60_000;
+  const DAY = "2026-12-01";
+  const detailCalls = () => net.count("/api/appointments/dates/public") + net.count("/api/appointments/public");
+
+  it("a group is checked again only once its last check is ~15 min old, cron jitter included", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await run({ now: NOW + 3_000 });
+    expect(net.summaryCalls).toHaveLength(1);
+    expect(await run({ now: NOW + 5 * MIN })).toMatchObject({ groupsChecked: 0, groupsDeferred: 0, subrequests: 0 });
+    expect(await run({ now: NOW + 10 * MIN })).toMatchObject({ groupsChecked: 0 });
+    expect(await run({ now: NOW + 15 * MIN + 1_000 })).toMatchObject({ groupsChecked: 1 });
+  });
+
+  it("a new watch makes its already-checked group due at once", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    oneDay(DAY, [{ id: 1, date: lt(DAY + "T10:00") }]);
+    await run();
+    await createWatch(db, { chatId: ADMIN, criteria: DERMA, untilDate: null }, NOW + MIN);
+    net.reset();
+    await run({ now: NOW + 5 * MIN });
+    // The summary is unchanged, but the new watch has never seen the details: they are fetched.
+    expect(detailCalls()).toBe(2);
+    expect(net.messages.map((m) => m.chat_id)).toEqual([ADMIN]);
+  });
+
+  // Another doctor's slot: the specialist watch gets nothing, so no frontier cuts the search short.
+  const otherDoctor = { id: 1, date: lt(DAY + "T10:00"), doctorId: 42, doctor: "Kitas" };
+
+  it("skips calendar/slot calls while the summary group is unchanged, for up to 60 min", async () => {
+    await createWatch(db, { chatId: USER, criteria: JONAITIS, untilDate: null }, NOW);
+    oneDay(DAY, [otherDoctor]);
+    await run();
+    expect(detailCalls()).toBe(2);
+
+    for (const minutes of [15, 30, 45]) {
+      net.reset();
+      const report = await run({ now: NOW + minutes * MIN });
+      expect(report).toMatchObject({ groupsChecked: 1, subrequests: 1, detailsSkipped: 1 });
+    }
+    // 60 min after the last detail fetch: fetched again even though nothing changed.
+    net.reset();
+    expect(await run({ now: NOW + 60 * MIN })).toMatchObject({ subrequests: 3 });
+    expect(detailCalls()).toBe(2);
+  });
+
+  it("a changed earliest time or slot count fetches the details again", async () => {
+    await createWatch(db, { chatId: USER, criteria: JONAITIS, untilDate: null }, NOW);
+    oneDay(DAY, [otherDoctor]);
+    await run();
+
+    // Same earliest time, different count.
+    net.reset();
+    const fetchJson = net.fetch;
+    net.fetch = async (input, init) => {
+      const res = await fetchJson(input, init);
+      if (!String(input).includes("/searches/appointments/times")) return res;
+      const body = (await res.json()) as any;
+      body.data = body.data.map((g: any) => ({ ...g, periodTimesCount: 4 }));
+      return Response.json(body);
+    };
+    await run({ now: NOW + 15 * MIN });
+    expect(detailCalls()).toBe(2);
+    net.fetch = fetchJson;
+
+    // An earlier slot appears: earliest time changed, details fetched, one digest.
+    net.reset();
+    oneDay(DAY, [{ id: 2, date: lt(DAY + "T08:00") }, otherDoctor]);
+    expect(await run({ now: NOW + 30 * MIN })).toMatchObject({ notificationsSent: 1 });
+    expect(detailCalls()).toBe(2);
+  });
+
+  it("a Telegram failure is retried on the next check instead of being skipped", async () => {
+    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    oneDay(DAY, [{ id: 5, date: lt(DAY + "T10:00") }]);
+    net.telegramOk = false;
+    await run();
+    net.telegramOk = true;
+    net.reset();
+    expect(await run({ now: NOW + 15 * MIN })).toMatchObject({ notificationsSent: 1 });
+  });
+
+  it("takes due groups oldest first until the budget is used", async () => {
+    for (let i = 0; i < 12; i++) await createWatch(db, { chatId: ADMIN, criteria: { ...JONAITIS, specialistId: 2000 + i }, untilDate: null }, NOW);
+    // Summary only (no slots): each group costs 1 request; a group starts while 4 remain, so 8 fits 5 groups.
+    expect(await run({ budget: 8 })).toMatchObject({ groupsChecked: 5, groupsDeferred: 7 });
+    expect(await run({ now: NOW + 5 * MIN, budget: 8 })).toMatchObject({ groupsChecked: 5, groupsDeferred: 2 });
+    expect(await run({ now: NOW + 10 * MIN, budget: 8 })).toMatchObject({ groupsChecked: 2, groupsDeferred: 0 });
+    // The first five are due again at +15 min.
+    net.reset();
+    expect(await run({ now: NOW + 15 * MIN, budget: 8 })).toMatchObject({ groupsChecked: 5 });
+    expect(net.summaryCalls.map((c) => c.url.searchParams.get("specialistId"))).toEqual(["2000", "2001", "2002", "2003", "2004"]);
+  });
+
+  it("never has more than 4 requests in flight", async () => {
+    let active = 0;
+    let peak = 0;
+    const slow: typeof fetch = async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 2));
+      active--;
+      return new Response("ok");
+    };
+    const limited = limitConcurrency(slow, 4);
+    await Promise.all(Array.from({ length: 20 }, () => limited("https://x.test/")));
+    expect(peak).toBe(4);
+  });
+
+  it("alerts the admin once when the oldest check is over 30 min old, once on recovery; /health shows the age", async () => {
+    // 8 groups, one per 5-min run: each waits 40 min.
+    for (let i = 0; i < 8; i++) await createWatch(db, { chatId: ADMIN, criteria: { ...JONAITIS, specialistId: 3000 + i }, untilDate: null }, NOW);
+    const alerts = () => net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text);
+    // One group per run (budget 4, a group starts only while 4 remain): every group gets older than 30 min.
+    for (let t = 0; t <= 60; t += 5) await run({ now: NOW + t * MIN, budget: 4 });
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatch(/seniausias patikrinimas prieš \d+ min\./);
+
+    const health = await runAdminCommand(db, "health", NOW + 61 * MIN);
+    expect(health).toMatch(/Seniausias patikrinimas prieš \d+ min\./);
+    expect(health).toContain("⚠️");
+    expect(health).toMatch(/atidėta [1-7]\b/);
+
+    for (let t = 65; t <= 90; t += 5) await run({ now: NOW + t * MIN });
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[1]).toContain("vėl spėja");
+    expect(await runAdminCommand(db, "health", NOW + 91 * MIN)).not.toContain("⚠️");
   });
 });
 

@@ -177,6 +177,10 @@ describe("watch expiry", () => {
     await handle(message(ALICE, texts.BTN_LIST), NOW);
     const card = net.messages.find((m) => m.text.includes("Iki 2026 m. gruodžio 5 d."));
     expect(card.text).toContain("⌛ Baigėsi");
+    expect(card.text).not.toContain("Tikrinta");
+    // Expired watches come last, after every active one.
+    const cards = net.messages.filter((m) => m.text.startsWith("<b>📌"));
+    expect(cards.map((m) => m.text.includes("⌛ Baigėsi"))).toEqual([...Array(MAX_ACTIVE_WATCHES).fill(false), ...Array(MAX_ACTIVE_WATCHES).fill(true)]);
     expect(card.reply_markup.inline_keyboard).toEqual([[{ text: "🗑 Ištrinti", callback_data: `d:${ids[0]}` }]]);
 
     await handle(callback(ALICE, `r:${ids[0]}`), NOW);

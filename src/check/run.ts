@@ -1,4 +1,4 @@
-import { BudgetExceededError, SubrequestBudget } from "../budget";
+import { BudgetExceededError, limitConcurrency, SubrequestBudget } from "../budget";
 import type { Env } from "../env";
 import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
 import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
@@ -7,7 +7,7 @@ import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
 import { expiryNotice } from "../bot/texts";
 import { Notifier } from "./notifier";
 import { messageBody, type Sleep } from "./telegram";
-import { DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
+import { CHECK_INTERVAL_MIN, DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
 
 /** Outgoing requests per invocation. The Workers free plan allows ~50. */
 export const SUBREQUEST_BUDGET = 40;
@@ -26,6 +26,17 @@ const LOCK_TTL_MS = 10 * 60 * 1000;
 export const RUNS_KEPT = 200;
 /** "Watch ended" messages per run; the rest wait for the next run. */
 export const MAX_EXPIRY_NOTICES = 10;
+/** Outgoing requests in flight at once, so one run never bursts. */
+export const MAX_PARALLEL_REQUESTS = 4;
+/** An unchanged summary group skips its calendar/slot calls if they were fetched less than this ago. */
+export const DETAILS_MAX_AGE_MS = 60 * 60 * 1000;
+/**
+ * The cron fires every 5 minutes; a query group is due once its last check is CHECK_INTERVAL_MIN old.
+ * The slack absorbs cron jitter so a group checked at 12:00:03 is due again at 12:15:01, not 12:20.
+ */
+export const DUE_SLACK_MS = 2 * 60 * 1000;
+/** The admin is alerted once when the oldest active query group's last check is older than this. */
+export const STALE_ALERT_MS = 30 * 60 * 1000;
 
 export type CheckErrorType = "ipr_network" | "ipr_timeout" | "ipr_http" | "ipr_bad_shape" | "telegram_failed";
 
@@ -50,6 +61,10 @@ export interface RunReport {
   usersRemoved?: number;
   /** Telegram asked to wait longer than we do: the rest of the run's notifications were skipped. */
   floodStopped?: boolean;
+  /** Summary groups whose calendar/slot calls were skipped because nothing changed (omitted when 0). */
+  detailsSkipped?: number;
+  /** Age of the oldest active query group's last check after this run; omitted for skipped runs or no groups. */
+  oldestAgeMs?: number;
   durationMs: number;
 }
 
@@ -61,6 +76,17 @@ interface WatchRow {
   until_date: string | null;
   /** Epoch ms of watches.frontier_at (stored as ISO), or null. */
   frontier: number | null;
+  last_checked_at: number | null;
+  last_status: string | null;
+}
+
+/** What the previous run saw for one summary group (institution × service) of a query. */
+interface GroupState {
+  organizationId: string;
+  serviceId: string;
+  earliest: number;
+  count: number;
+  detailsAt: number | null;
 }
 
 interface RunRow {
@@ -80,7 +106,10 @@ interface FoundSlot {
 export async function runChecks(env: Env, options: RunOptions = {}): Promise<RunReport> {
   const started = Date.now();
   const now = options.now ?? started;
-  const budget = new SubrequestBudget(options.budget ?? SUBREQUEST_BUDGET, options.fetch ?? ((i, init) => fetch(i, init)));
+  const rawFetch = options.fetch ?? ((i, init) => fetch(i, init));
+  const budget = new SubrequestBudget(options.budget ?? SUBREQUEST_BUDGET, limitConcurrency(rawFetch, MAX_PARALLEL_REQUESTS));
+  // The stale-check alert has its own single request, so a run that used the whole budget can still send it.
+  const alertBudget = new SubrequestBudget(1, rawFetch);
   const log = options.log ?? ((line) => console.log(line));
   const report: RunReport = { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 };
   const db = env.DB;
@@ -88,7 +117,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
   const finish = async () => {
     if (notifier.removed.size) report.usersRemoved = notifier.removed.size;
     if (notifier.stopped) report.floodStopped = true;
-    report.subrequests = budget.used;
+    report.subrequests = budget.used + alertBudget.used;
     report.durationMs = Date.now() - started;
     log(JSON.stringify({ event: "check_run", ...report }));
     await recordRun(db, now, report, log);
@@ -116,7 +145,11 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     const client = new IprClient({ fetch: budget.fetch });
     let stopped = notifier.stopped;
 
+    const dueBefore = now - CHECK_INTERVAL_MIN * 60_000 + DUE_SLACK_MS;
+
     for (const { key, watches, run } of groups) {
+      // Checked recently enough: a later run (every 5 min) takes it once it is due. A brand-new watch makes it due now.
+      if (run?.last_run_at != null && run.last_run_at > dueBefore && watches.every((w) => w.last_checked_at !== null)) continue;
       if (stopped || notifier.stopped) {
         report.groupsDeferred++;
         continue;
@@ -131,9 +164,9 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         continue;
       }
 
-      let found: { slots: FoundSlot[]; earliest: number | null };
+      let found: Awaited<ReturnType<typeof searchGroup>>;
       try {
-        found = await searchGroup(client, budget, watches, now);
+        found = await searchGroup(client, budget, watches, await loadGroupStates(db, key), now);
       } catch (error) {
         if (error instanceof BudgetExceededError) {
           // Leave last_run_at untouched so this group goes first next run.
@@ -148,15 +181,26 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
       }
 
       report.groupsChecked++;
-      await db
-        .prepare(
-          `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until)
-           VALUES (?1, ?2, 'ok', NULL, ?3, 0, 0, NULL)
-           ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = 'ok', last_error = NULL,
-             earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = 0, backoff_until = NULL`,
-        )
-        .bind(key, now, found.earliest)
-        .run();
+      if (found.detailsSkipped) report.detailsSkipped = (report.detailsSkipped ?? 0) + found.detailsSkipped;
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until)
+             VALUES (?1, ?2, 'ok', NULL, ?3, 0, 0, NULL)
+             ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = 'ok', last_error = NULL,
+               earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = 0, backoff_until = NULL`,
+          )
+          .bind(key, now, found.earliest),
+        db.prepare(`DELETE FROM summary_groups WHERE query_key = ?1`).bind(key),
+        ...found.states.map((g) =>
+          db
+            .prepare(
+              `INSERT INTO summary_groups (query_key, organization_id, healthcare_service_id, earliest_time, period_times_count, details_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+            )
+            .bind(key, g.organizationId, g.serviceId, g.earliest, g.count, g.detailsAt),
+        ),
+      ]);
 
       for (const watch of watches) {
         const outcome = await notifyWatch(db, notifier, watch, found.slots, now);
@@ -166,6 +210,11 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         if (outcome.budgetExhausted) stopped = true;
       }
     }
+
+    await db.prepare(`DELETE FROM summary_groups WHERE query_key NOT IN (SELECT query_key FROM watches WHERE status = 'active')`).run();
+    const oldest = await oldestGroupAge(db, now);
+    if (oldest !== null) report.oldestAgeMs = oldest;
+    await staleAlert(db, env, new Notifier(db, alertBudget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep), oldest, report.groupsDeferred);
   } finally {
     await releaseLock(db, now);
   }
@@ -178,10 +227,19 @@ async function recordRun(db: D1Database, now: number, report: RunReport, log: (l
     await db.batch([
       db
         .prepare(
-          `INSERT INTO runs (started_at, skipped, groups_checked, groups_deferred, subrequests, notifications_sent, duration_ms)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+          `INSERT INTO runs (started_at, skipped, groups_checked, groups_deferred, subrequests, notifications_sent, duration_ms, oldest_age_ms)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
         )
-        .bind(now, report.skipped ?? null, report.groupsChecked, report.groupsDeferred, report.subrequests, report.notificationsSent, report.durationMs),
+        .bind(
+          now,
+          report.skipped ?? null,
+          report.groupsChecked,
+          report.groupsDeferred,
+          report.subrequests,
+          report.notificationsSent,
+          report.durationMs,
+          report.oldestAgeMs ?? null,
+        ),
       db.prepare(`DELETE FROM runs WHERE id <= (SELECT id FROM runs ORDER BY id DESC LIMIT 1 OFFSET ?1)`).bind(RUNS_KEPT),
     ]);
   } catch (error) {
@@ -208,6 +266,51 @@ async function sendExpiryNotices(db: D1Database, notifier: Notifier): Promise<vo
   }
 }
 
+/**
+ * Age (ms) of the oldest active query group's last check; a never-checked group counts from its oldest
+ * active watch's creation. Null when there are no active watches.
+ */
+export async function oldestGroupAge(db: D1Database, now: number): Promise<number | null> {
+  const row = await db
+    .prepare(
+      `SELECT MIN(t) AS t FROM (
+         SELECT COALESCE(MAX(s.last_run_at), MIN(w.created_at)) AS t
+         FROM watches w LEFT JOIN search_runs s ON s.query_key = w.query_key
+         WHERE w.status = 'active' GROUP BY w.query_key)`,
+    )
+    .first<{ t: number | null }>();
+  return row?.t == null ? null : Math.max(0, now - row.t);
+}
+
+/** One admin message when checks fall behind (> STALE_ALERT_MS), one when they recover. Unsent ones retry next run. */
+async function staleAlert(db: D1Database, env: Env, notifier: Notifier, oldest: number | null, deferred: number): Promise<void> {
+  if (!env.ADMIN_CHAT_ID) return;
+  const alerted = (await db.prepare(`SELECT value FROM settings WHERE key = 'stale_alert'`).first<{ value: string }>())?.value === "1";
+  const stale = oldest !== null && oldest > STALE_ALERT_MS;
+  if (stale === alerted) return;
+  const minutes = Math.round((oldest ?? 0) / 60_000);
+  const text = stale
+    ? `Vizito signalas: tikrinimas vėluoja – seniausias patikrinimas prieš ${minutes} min. (riba ${STALE_ALERT_MS / 60_000} min.). Atidėta grupių šiame paleidime: ${deferred}.`
+    : `Vizito signalas: tikrinimas vėl spėja – seniausias patikrinimas prieš ${minutes} min.`;
+  if ((await notifier.send(env.ADMIN_CHAT_ID, messageBody(env.ADMIN_CHAT_ID, text))).kind !== "sent") return;
+  await db
+    .prepare(stale ? `INSERT INTO settings (key, value) VALUES ('stale_alert', '1') ON CONFLICT(key) DO UPDATE SET value = '1'` : `DELETE FROM settings WHERE key = 'stale_alert'`)
+    .run();
+}
+
+async function loadGroupStates(db: D1Database, key: string): Promise<Map<string, GroupState>> {
+  const rows = await db
+    .prepare(`SELECT organization_id, healthcare_service_id, earliest_time, period_times_count, details_at FROM summary_groups WHERE query_key = ?1`)
+    .bind(key)
+    .all<{ organization_id: string; healthcare_service_id: string; earliest_time: number; period_times_count: number; details_at: number | null }>();
+  return new Map(
+    rows.results.map((r) => [
+      `${r.organization_id}:${r.healthcare_service_id}`,
+      { organizationId: r.organization_id, serviceId: r.healthcare_service_id, earliest: r.earliest_time, count: r.period_times_count, detailsAt: r.details_at },
+    ]),
+  );
+}
+
 async function acquireLock(db: D1Database, now: number): Promise<boolean> {
   const result = await db
     .prepare(
@@ -225,8 +328,19 @@ async function releaseLock(db: D1Database, now: number): Promise<void> {
 
 async function loadGroups(db: D1Database): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
   const watchRows = await db
-    .prepare(`SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at FROM watches WHERE status = 'active' ORDER BY id`)
-    .all<{ id: number; chat_id: number; criteria_json: string; query_key: string; until_date: string | null; frontier_at: string | null }>();
+    .prepare(
+      `SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at, last_checked_at, last_status FROM watches WHERE status = 'active' ORDER BY id`,
+    )
+    .all<{
+      id: number;
+      chat_id: number;
+      criteria_json: string;
+      query_key: string;
+      until_date: string | null;
+      frontier_at: string | null;
+      last_checked_at: number | null;
+      last_status: string | null;
+    }>();
   const runRows = await db
     .prepare(`SELECT query_key, last_run_at, consecutive_failures, alert_sent, backoff_until FROM search_runs`)
     .all<RunRow>();
@@ -248,6 +362,8 @@ async function loadGroups(db: D1Database): Promise<{ key: string; watches: Watch
       query_key: row.query_key,
       until_date: row.until_date,
       frontier: frontier !== null && Number.isFinite(frontier) ? frontier : null,
+      last_checked_at: row.last_checked_at,
+      last_status: row.last_status,
     });
     byKey.set(row.query_key, list);
   }
@@ -263,13 +379,20 @@ function toId(value: unknown): string | null {
   return (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value !== "") ? String(value) : null;
 }
 
-/** One summary call, then calendar + first days only for summary groups that can still match. */
+const stateKey = (g: SummaryGroup) => `${g.organizationId}:${g.healthcareServiceId}`;
+
+/**
+ * One summary call, then calendar + first days only for summary groups that can still match and changed.
+ * A summary group is skipped when its earliest time and slot count equal the previous run's, its details
+ * were fetched less than DETAILS_MAX_AGE_MS ago, and every watch of the query already got that fetch's result.
+ */
 async function searchGroup(
   client: IprClient,
   budget: SubrequestBudget,
   watches: WatchRow[],
+  prev: Map<string, GroupState>,
   now: number,
-): Promise<{ slots: FoundSlot[]; earliest: number | null }> {
+): Promise<{ slots: FoundSlot[]; earliest: number | null; states: GroupState[]; detailsSkipped: number }> {
   const criteria = watches[0]!.criteria;
   const { body: summary } = await client.searchSummary(summaryQuery(criteria));
 
@@ -285,6 +408,37 @@ async function searchGroup(
     .filter((g) => watches.some((w) => wantsService(w.criteria, g.healthcareServiceId)))
     .sort((a, b) => a.earliestTime - b.earliestTime);
   const earliest = relevant.length ? relevant[0]!.earliestTime : null;
+
+  // Several summary entries may share institution × service: they are compared and skipped together.
+  const current = new Map<string, { state: GroupState; entries: number; fetched: number }>();
+  for (const g of relevant) {
+    const key = stateKey(g);
+    const c = current.get(key);
+    if (c) {
+      c.state.earliest = Math.min(c.state.earliest, g.earliestTime);
+      c.state.count += g.periodTimesCount;
+      c.entries++;
+    } else {
+      const state = { organizationId: String(g.organizationId), serviceId: String(g.healthcareServiceId), earliest: g.earliestTime, count: g.periodTimesCount, detailsAt: null };
+      current.set(key, { state, entries: 1, fetched: 0 });
+    }
+  }
+  const sameAsBefore = (key: string) => {
+    const p = prev.get(key);
+    const c = current.get(key)!.state;
+    return p !== undefined && p.earliest === c.earliest && p.count === c.count;
+  };
+  // A new, resumed or failed watch has not seen the last details: it needs a fresh fetch.
+  const skippable = (key: string) => {
+    const detailsAt = prev.get(key)?.detailsAt ?? null;
+    return (
+      detailsAt !== null &&
+      now - detailsAt < DETAILS_MAX_AGE_MS &&
+      sameAsBefore(key) &&
+      watches.every((w) => w.last_status === "ok" && w.last_checked_at !== null && w.last_checked_at >= detailsAt)
+    );
+  };
+  let detailsSkipped = 0;
 
   // A watch without organizationId gets every institution's groups in the municipality, so the
   // number of calendar lookups is bounded: by the remaining budget (keeping one request per watch
@@ -302,7 +456,15 @@ async function searchGroup(
     if (frontierCutoff !== null && group.earliestTime >= frontierCutoff) break;
     // No watch has been notified yet and we already hold enough slots earlier than anything later groups offer.
     if (firstDigestOnly && found.length >= MAX_SLOTS_PER_DIGEST && found.sort((a, b) => a - b)[MAX_SLOTS_PER_DIGEST - 1]! <= group.earliestTime) break;
-    if (groupsLooked >= MAX_CALENDAR_GROUPS || budget.remaining - reserve < 2) break;
+    if (groupsLooked >= MAX_CALENDAR_GROUPS) break;
+    const key = stateKey(group);
+    if (skippable(key)) {
+      // Counts toward MAX_CALENDAR_GROUPS so the same earliest groups stay covered as without skipping.
+      groupsLooked++;
+      detailsSkipped++;
+      continue;
+    }
+    if (budget.remaining - reserve < 2) break;
     groupsLooked++;
     const leftBound = group.earliestTime;
     const windowEnd = leftBound + CALENDAR_WINDOW_DAYS * DAY_MS - 1;
@@ -325,9 +487,11 @@ async function searchGroup(
       .filter((d) => vilniusDate(d) <= lastDate)
       .sort((a, b) => a - b)
       .slice(0, DAYS_WITH_SLOTS);
-    for (const date of days) {
-      if (budget.remaining - reserve < 1) break;
-      const { body } = await client.daySlots({ ...query, date });
+    // The days are fetched side by side (within MAX_PARALLEL_REQUESTS), keeping one request per watch.
+    const affordable = days.slice(0, Math.max(0, budget.remaining - reserve));
+    const results = await Promise.all(affordable.map((date) => client.daySlots({ ...query, date })));
+    if (affordable.length === days.length) current.get(key)!.fetched++;
+    for (const { body } of results) {
       for (const slot of body) {
         if (slot.date < now || slot.date > rightBound) continue;
         slots.push({ slot, group, practitionerId: toId(slot.specialist?.id) ?? practitionerId });
@@ -335,7 +499,14 @@ async function searchGroup(
       }
     }
   }
-  return { slots, earliest };
+
+  // Fully fetched groups are fresh now. An unfetched group keeps its old fetch time only if nothing
+  // changed; otherwise it must be fetched the next time it is eligible.
+  const states = [...current.entries()].map(([key, c]) => ({
+    ...c.state,
+    detailsAt: c.fetched === c.entries ? now : sameAsBefore(key) ? (prev.get(key)?.detailsAt ?? null) : null,
+  }));
+  return { slots, earliest, states, detailsSkipped };
 }
 
 function matches(watch: WatchRow, found: FoundSlot): boolean {

@@ -1,7 +1,7 @@
 import type { WatchCriteria } from "../check/criteria";
 import { escapeHtml } from "../check/digest";
-import { GROUP_START_COST, SUBREQUEST_BUDGET } from "../check/run";
-import { DAY_MS, vilniusTime } from "../check/time";
+import { GROUP_START_COST, oldestGroupAge, STALE_ALERT_MS, SUBREQUEST_BUDGET } from "../check/run";
+import { CHECK_INTERVAL_MIN, DAY_MS, vilniusTime } from "../check/time";
 import { vilniusDateTime } from "./texts";
 
 /** Admin-only commands with their one-line descriptions (also used for the admin command menu). */
@@ -106,6 +106,12 @@ async function health(db: D1Database, now: number): Promise<string> {
     lines.push(`  užklausos: ${last.subrequests}, pranešimai: ${last.notifications_sent}, trukmė: ${(last.duration_ms / 1000).toFixed(1)} s`);
   }
 
+  const oldest = await oldestGroupAge(db, now);
+  if (oldest !== null) {
+    const late = oldest > STALE_ALERT_MS ? ` ⚠️ (daugiau nei ${STALE_ALERT_MS / 60_000} min.)` : "";
+    lines.push(`Seniausias patikrinimas ${ago(now - oldest, now)} (tikslas – kas ${CHECK_INTERVAL_MIN} min.)${late}`);
+  }
+
   const failing = await db
     .prepare(
       `SELECT query_key, consecutive_failures, last_status, last_error, backoff_until FROM search_runs
@@ -139,7 +145,9 @@ async function queue(db: D1Database, now: number): Promise<string> {
   if (rows.results.length === 0) return "<b>🗂 Eilė</b>\nAktyvių užklausų grupių nėra.";
 
   const perRun = Math.floor(SUBREQUEST_BUDGET / GROUP_START_COST);
-  const lines = [`<b>🗂 Eilė</b> (${rows.results.length} gr.; viršuje – kitos tikrinamos, per paleidimą telpa iki ~${perRun})`];
+  const lines = [
+    `<b>🗂 Eilė</b> (${rows.results.length} gr.; viršuje – kitos tikrinamos; paleidimas kas 5 min., jame telpa iki ~${perRun} gr.; grupė tikrinama kas ${CHECK_INTERVAL_MIN} min.)`,
+  ];
   rows.results.slice(0, QUEUE_SHOWN).forEach((r, i) => {
     let label = "";
     try {

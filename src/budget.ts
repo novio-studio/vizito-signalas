@@ -25,3 +25,21 @@ export class SubrequestBudget {
     return this.fetchFn(input, init);
   };
 }
+
+/** Wraps fetch so at most `max` requests are in flight at once; the rest wait their turn. */
+export function limitConcurrency(fetchFn: typeof fetch, max: number): typeof fetch {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async (input, init) => {
+    // A finishing request hands its slot straight to the next waiter, so the count never overshoots.
+    if (active >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      return await fetchFn(input, init);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}

@@ -121,7 +121,7 @@ export interface WatchView {
 const VIEW_COLUMNS = `id, criteria_json, until_date, status, last_checked_at, last_status`;
 
 export async function listWatches(db: D1Database, chatId: number): Promise<WatchView[]> {
-  const rows = await db.prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 ORDER BY id`).bind(chatId).all<WatchView>();
+  const rows = await db.prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 ORDER BY status = 'expired', id`).bind(chatId).all<WatchView>();
   return rows.results;
 }
 

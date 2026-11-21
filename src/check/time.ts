@@ -1,6 +1,9 @@
 const TIME_ZONE = "Europe/Vilnius";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Every active query group is checked at least this often (the user-facing promise). */
+export const CHECK_INTERVAL_MIN = 15;
+
 const dateTimeFormat = new Intl.DateTimeFormat("sv-SE", {
   timeZone: TIME_ZONE,
   year: "numeric",

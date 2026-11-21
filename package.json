@@ -8,7 +8,8 @@
     "probe": "tsx scripts/probe.ts",
     "dev": "wrangler dev --remote",
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "capacity": "vitest run test/capacity.test.ts --silent=false"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261120.1",
