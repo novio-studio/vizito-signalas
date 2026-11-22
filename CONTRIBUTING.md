@@ -41,7 +41,9 @@ npm run typecheck && npm test
 6. A maintainer reviews it. Please be patient — this is a volunteer project.
 7. Pull requests are **squash-merged**: the pull request title becomes the single commit message on `main`,
    and it feeds the changelog and the next version number. Choose it with care, e.g.
-   `fix(check): keep the frontier when Telegram rejects a digest`.
+   `fix(check): keep the frontier when Telegram rejects a digest`. Maintainers merge with
+   `npm run merge -- <number>` (as `novio-bot[bot]`, once the required checks are green), never through the
+   GitHub UI — see [docs/development.md](docs/development.md#commits).
 
 Never commit secrets, `.dev.vars`, `.env*` files or real personal data. Use fictional names and ids in tests and
 examples.

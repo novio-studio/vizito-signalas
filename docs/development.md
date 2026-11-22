@@ -123,6 +123,16 @@ Maintainers push with `npm run push`, which authenticates git through the projec
 ([`scripts/git-bot.mjs`](../scripts/git-bot.mjs)). Contributors use their own fork and a pull request as usual —
 see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+Maintainers merge pull requests with `npm run merge -- <number>`, **never with the button in the GitHub UI**
+(that would record a personal account as the merger). The command, authenticated as `novio-bot[bot]`:
+
+1. waits up to about 5 minutes for the required checks "Typecheck and tests" and "Conventional Commits
+   title" on the pull request's latest commit, and aborts if one of them failed or is still not green;
+2. squash-merges that exact commit with the title `<pull request title> (#<number>)` and an empty body;
+3. deletes the head branch if it is in this repository and was not deleted automatically.
+
+It prints only status lines. The app needs Contents, Pull requests and Workflows (write) and Checks (read).
+
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push to `main` and every pull request,

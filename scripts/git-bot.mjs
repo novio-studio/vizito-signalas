@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs git authenticated as the Novio Bot GitHub App installation.
+// Runs git, or merges a pull request (`merge <number>`), as the Novio Bot GitHub App installation.
 // The installation token lives only in memory and in the child process args.
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -60,10 +60,93 @@ async function getInstallationToken() {
   return token;
 }
 
+// Checks that must pass before `merge` squash-merges a pull request.
+const REQUIRED_CHECKS = ['Typecheck and tests', 'Conventional Commits title'];
+const CHECK_TIMEOUT_MS = 5 * 60 * 1000;
+const CHECK_POLL_MS = 15 * 1000;
+const FAILED = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
+
+async function api(token, method, path, body) {
+  const res = await fetch(`https://api.github.com/repos/${REPO}${path}`, {
+    method,
+    headers: { ...appHeaders(token), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, ok: res.ok, data: text ? JSON.parse(text) : null };
+}
+
+async function apiOk(token, method, path, body) {
+  const res = await api(token, method, path, body);
+  if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status} ${res.data?.message ?? ''}`.trim());
+  return res.data;
+}
+
+// Latest run of each required check on the commit: 'pending', 'success' or the failing conclusion.
+async function checkStates(token, sha) {
+  const { check_runs: runs } = await apiOk(token, 'GET', `/commits/${sha}/check-runs?per_page=100`);
+  return Object.fromEntries(
+    REQUIRED_CHECKS.map((name) => {
+      const latest = runs.filter((r) => r.name === name).sort((a, b) => b.id - a.id)[0];
+      if (!latest || latest.status !== 'completed') return [name, 'pending'];
+      return [name, latest.conclusion];
+    }),
+  );
+}
+
+async function merge(number) {
+  if (!/^\d+$/.test(number ?? '')) throw new Error('usage: npm run merge -- <pull request number>');
+  const token = await getInstallationToken();
+  const pr = await apiOk(token, 'GET', `/pulls/${number}`);
+  if (pr.merged) throw new Error(`#${number} is already merged`);
+  if (pr.state !== 'open') throw new Error(`#${number} is ${pr.state}`);
+  const sha = pr.head.sha;
+  console.log(`#${number}: ${pr.title}`);
+
+  const deadline = Date.now() + CHECK_TIMEOUT_MS;
+  for (;;) {
+    const states = await checkStates(token, sha);
+    const failed = Object.entries(states).filter(([, s]) => FAILED.has(s));
+    if (failed.length) throw new Error(`checks failed: ${failed.map(([n, s]) => `${n} (${s})`).join(', ')}`);
+    const waiting = Object.entries(states).filter(([, s]) => s !== 'success');
+    if (!waiting.length) break;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for: ${waiting.map(([n, s]) => `${n} (${s})`).join(', ')}`);
+    console.log(`waiting for: ${waiting.map(([n]) => n).join(', ')}`);
+    await new Promise((r) => setTimeout(r, CHECK_POLL_MS));
+  }
+  console.log('checks passed');
+
+  const merged = await apiOk(token, 'PUT', `/pulls/${number}/merge`, {
+    merge_method: 'squash',
+    sha,
+    commit_title: `${pr.title} (#${number})`,
+    commit_message: '',
+  });
+  console.log(`merged as ${merged.sha.slice(0, 7)}`);
+
+  if (pr.head.repo?.full_name === REPO) {
+    const ref = encodeURIComponent(pr.head.ref).replace(/%2F/g, '/');
+    const del = await api(token, 'DELETE', `/git/refs/heads/${ref}`);
+    if (del.ok) console.log(`deleted branch ${pr.head.ref}`);
+    else if (del.status === 422 || del.status === 404) console.log(`branch ${pr.head.ref} already deleted`);
+    else throw new Error(`deleting branch ${pr.head.ref} failed: ${del.status}`);
+  }
+}
+
 const args = process.argv.slice(2);
 if (args.length === 0) {
-  console.error('usage: node scripts/git-bot.mjs <git args...>');
+  console.error('usage: node scripts/git-bot.mjs <git args...> | merge <number>');
   process.exit(2);
+}
+
+if (args[0] === 'merge') {
+  try {
+    await merge(args[1]);
+    process.exit(0);
+  } catch (err) {
+    console.error(`git-bot: ${err.message}`);
+    process.exit(1);
+  }
 }
 
 try {
