@@ -158,5 +158,6 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 4. Releasing does not deploy. Deploy the tagged version manually afterwards as described in
    [deploy.md](deploy.md).
 
-The current version is recorded in [`.release-please-manifest.json`](../.release-please-manifest.json); do not
+The first release is 0.1.0 (`initial-version` in the config); 1.0.0 is reserved for the public launch and
+is cut deliberately, not by a breaking change. The current version is recorded in [`.release-please-manifest.json`](../.release-please-manifest.json); do not
 edit it or the `package.json` version by hand.

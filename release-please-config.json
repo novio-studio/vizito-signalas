@@ -3,6 +3,7 @@
   "release-type": "node",
   "include-component-in-tag": false,
   "bump-minor-pre-major": true,
+  "pull-request-header": "Release notes for Vizito signalas",
   "changelog-sections": [
     { "type": "feat", "section": "Features" },
     { "type": "fix", "section": "Bug Fixes" },
@@ -16,7 +17,8 @@
   ],
   "packages": {
     ".": {
-      "package-name": "vizito-signalas"
+      "package-name": "vizito-signalas",
+      "initial-version": "0.1.0"
     }
   }
 }
