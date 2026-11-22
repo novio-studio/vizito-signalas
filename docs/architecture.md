@@ -51,14 +51,14 @@ All times in the database are epoch milliseconds (UTC); calendar dates are `YYYY
 
 ## Data model
 
+The schema has three parts. **People and their watches:**
+
 ```mermaid
 erDiagram
-    users ||--o{ watches : "has"
-    watches ||--o{ notified : "already sent"
-    users ||--o| wizard_state : "draft watch"
-    users ||--o| chat_limits : "rate limit"
-    search_runs ||--o{ watches : "query_key"
-    search_runs ||--o{ summary_groups : "query_key"
+    users ||--o{ watches : has
+    users ||--o| wizard_state : draft
+    users ||--o| chat_limits : limits
+    watches ||--o{ notified : sent
 
     users {
         INTEGER chat_id PK
@@ -71,7 +71,7 @@ erDiagram
         TEXT criteria_json
         TEXT query_key
         TEXT until_date
-        TEXT status "active, paused, expired"
+        TEXT status
         INTEGER created_at
         INTEGER last_checked_at
         TEXT last_status
@@ -85,6 +85,30 @@ erDiagram
         TEXT appointment_id PK
         INTEGER notified_at
     }
+    wizard_state {
+        INTEGER chat_id PK
+        TEXT step
+        TEXT data_json
+        INTEGER message_id
+        INTEGER updated_at
+    }
+    chat_limits {
+        INTEGER chat_id PK
+        INTEGER window_start
+        INTEGER count
+        INTEGER warned_at
+        TEXT last_cb_key
+        INTEGER last_cb_at
+    }
+```
+
+**Shared search state**, linked to watches by `query_key` only (no foreign key):
+
+```mermaid
+erDiagram
+    search_runs ||--o{ watches : query_key
+    search_runs ||--o{ summary_groups : query_key
+
     search_runs {
         TEXT query_key PK
         INTEGER last_run_at
@@ -103,55 +127,15 @@ erDiagram
         INTEGER period_times_count
         INTEGER details_at
     }
-    wizard_state {
-        INTEGER chat_id PK
-        TEXT step
-        TEXT data_json
-        INTEGER message_id
-        INTEGER updated_at
-    }
-    chat_limits {
-        INTEGER chat_id PK
-        INTEGER window_start
-        INTEGER count
-        INTEGER warned_at
-        TEXT last_cb_key
-        INTEGER last_cb_at
-    }
-    removed_users {
-        INTEGER removed_at
-        TEXT reason
-    }
-    runs {
+    watches {
         INTEGER id PK
-        INTEGER started_at
-        TEXT skipped
-        INTEGER groups_checked
-        INTEGER groups_deferred
-        INTEGER subrequests
-        INTEGER notifications_sent
-        INTEGER duration_ms
-        INTEGER oldest_age_ms
-    }
-    settings {
-        TEXT key PK
-        TEXT value
-    }
-    ref_cache {
-        TEXT key PK
-        TEXT json
-        INTEGER fetched_at
-    }
-    institutions {
-        INTEGER id PK
-        TEXT name
-        TEXT address
-        INTEGER municipality_id
+        TEXT query_key
     }
 ```
 
-`search_runs` and `summary_groups` are linked to `watches` by `query_key` only (no foreign key). `users`,
-`watches` and `notified` have real foreign keys; the code also deletes child rows explicitly.
+**Standalone tables** with no relations: `removed_users`, `runs`, `settings`, `ref_cache` and `institutions`
+(see the table below). `users`, `watches` and `notified` have real foreign keys; the code also deletes child
+rows explicitly.
 
 | Table            | What it holds                                                                                                                                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

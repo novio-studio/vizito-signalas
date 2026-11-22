@@ -89,25 +89,26 @@ Rendered by the real digest code with fictional names and a fictional clinic.
 ## How it works
 
 ```mermaid
-flowchart LR
-    user(["Person in Telegram"])
-    tg["Telegram Bot API"]
-    subgraph cf["Cloudflare"]
-        worker["Worker<br/>webhook handler"]
-        cron["Cron trigger<br/>every 5 min"]
-        check["Check run"]
-        db[("D1 database")]
-    end
-    ipr["e.sveikata public<br/>appointment search API"]
+flowchart TD
+    user(["You"])
+    tg["Telegram"]
+    ipr["e.sveikata search"]
 
-    user <--> tg
-    tg -- "webhook (secret header)" --> worker
-    worker -- "replies, wizard" --> tg
+    subgraph cf["Cloudflare"]
+        worker["Webhook"]
+        cron["Cron · 5 min"]
+        check["Check run"]
+        db[("D1")]
+    end
+
+    user <-->|chat| tg
+    tg -->|updates| worker
+    worker -->|replies| tg
     worker <--> db
     cron --> check
-    check -- "summary, calendar, slots" --> ipr
     check <--> db
-    check -- "digest messages" --> tg
+    check -->|searches| ipr
+    check -->|digests| tg
 ```
 
 The bot is a single Cloudflare Worker with a D1 (SQLite) database. Telegram delivers every message and button
