@@ -104,7 +104,7 @@ function criteriaOf(watch: Pick<WatchView, "criteria_json">): WatchCriteria | nu
 }
 
 /**
- * "{doctor or specialty} · {short organization or municipality}", e.g. "Dermatovenerologas · Kauno klinikos";
+ * "{doctor or specialty} · {short organization or municipality}", e.g. "Kardiologas · Vilniaus m.";
  * with a chosen service "Kardiologas (bendra konsultacija) · Kauno klinikos".
  */
 export function watchLabel(watch: Pick<WatchView, "id" | "criteria_json">): string {

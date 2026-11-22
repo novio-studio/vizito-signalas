@@ -16,7 +16,7 @@ export interface WatchCriteria {
   serviceLabel?: string;
   /** Children's services are ignored unless this is true. */
   includeChildren?: boolean;
-  /** Human label shown in notifications, e.g. "Dermatovenerologas". Not part of query_key. */
+  /** Human label shown in notifications, e.g. "Kardiologas". Not part of query_key. */
   label?: string;
   /** Organization name for titles, e.g. "VšĮ Kauno klinikos". Not part of query_key. */
   organizationName?: string;

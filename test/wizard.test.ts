@@ -777,7 +777,7 @@ describe("watch a specific doctor", () => {
 
   it("doctor search: start of first name or surname, any case, no diacritics needed; friendly retry when none", async () => {
     await toDoctorStep();
-    expect(await search("jon")).toEqual(["Jonas Petraitis", "Jonas Jonaitis"]);
+    expect(await search("jon")).toEqual(["Jonas Jonaitis", "Jonas Petraitis"]);
     expect(await search("SIMK")).toEqual(["Ona Šimkutė-Petraitienė"]);
     expect(await search("petr")).toEqual(["Jonas Petraitis", "Ona Šimkutė-Petraitienė"]);
     expect(await search("usas")).toEqual(["Žygimantas Ūsas"]);

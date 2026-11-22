@@ -9,25 +9,24 @@ export async function ageWatch(db: D1Database, id: number, now = Date.now()): Pr
   return result.meta.changes > 0 ? yesterday : null;
 }
 
-const KAUNAS_CITY = 6;
-const KAUNO_KLINIKOS = 1000097423;
-const ORG_NAME = "Kauno klinikos";
+const VILNIUS_CITY = 66;
+const CARDIOLOGIST = 221221;
 
-/** The two acceptance watches from the project brief. */
+/** Fictional dev watches: a made-up doctor id (never matches) and a city-wide specialty search. */
 export const SEED_WATCHES: { label: string; criteria: WatchCriteria; untilDate: string | null }[] = [
   {
-    label: "Jonas Jonaitis, Kauno klinikos, any date",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, specialistId: 9000000001, paymentType: 0, referralNeedType: 0, label: "Jonas Jonaitis", organizationName: ORG_NAME },
+    label: "Jonas Jonaitis (fictional), Vilnius, any date",
+    criteria: { municipalityId: VILNIUS_CITY, specialistId: 9000000001, paymentType: 0, referralNeedType: 0, label: "Jonas Jonaitis", municipalityName: "Vilniaus m." },
     untilDate: null,
   },
   {
     label: "Vilnius cardiologist, adults, until 2027-03-31",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas", organizationName: ORG_NAME },
-    untilDate: "2027-03-15",
+    criteria: { municipalityId: VILNIUS_CITY, professionCode: CARDIOLOGIST, paymentType: 0, referralNeedType: 0, label: "Kardiologas", municipalityName: "Vilniaus m." },
+    untilDate: "2027-03-31",
   },
   {
     label: "Vilnius cardiologist, adults, any date",
-    criteria: { municipalityId: KAUNAS_CITY, organizationId: KAUNO_KLINIKOS, professionCode: 221210, paymentType: 0, referralNeedType: 0, label: "Dermatovenerologas", organizationName: ORG_NAME },
+    criteria: { municipalityId: VILNIUS_CITY, professionCode: CARDIOLOGIST, paymentType: 0, referralNeedType: 0, label: "Kardiologas", municipalityName: "Vilniaus m." },
     untilDate: null,
   },
 ];
