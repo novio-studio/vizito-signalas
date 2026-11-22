@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const APP_ID = '5852220';
-const INSTALLATION_ID = '184115638';
+const REPO = 'novio-studio/vizito-signalas';
 const KEY_PATH = process.env.NOVIO_BOT_KEY || join(homedir(), '.config', 'novio-bot', 'novio-bot.pem');
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
@@ -22,15 +22,34 @@ function makeJwt() {
   return `${data}.${b64url(signature)}`;
 }
 
+const appHeaders = (jwt) => ({
+  Authorization: `Bearer ${jwt}`,
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'User-Agent': 'novio-bot-git-helper',
+});
+
+// Looks up the app's installation on the repo; falls back to GITHUB_APP_INSTALLATION_ID if that fails.
+async function getInstallationId(jwt) {
+  const fallback = process.env.GITHUB_APP_INSTALLATION_ID;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/installation`, { headers: appHeaders(jwt) });
+    if (!res.ok) throw new Error(`installation lookup for ${REPO} failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
+    const { id } = await res.json();
+    if (!id) throw new Error('installation lookup response did not contain an id');
+    return String(id);
+  } catch (err) {
+    if (fallback) return fallback;
+    throw err;
+  }
+}
+
 async function getInstallationToken() {
-  const res = await fetch(`https://api.github.com/app/installations/${INSTALLATION_ID}/access_tokens`, {
+  const jwt = makeJwt();
+  const installationId = await getInstallationId(jwt);
+  const res = await fetch(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${makeJwt()}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'novio-bot-git-helper',
-    },
+    headers: appHeaders(jwt),
   });
   if (!res.ok) {
     const body = await res.text();
