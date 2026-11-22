@@ -18,7 +18,7 @@ jobs:
     steps:
       # A GitHub App token, so release PRs and releases are authored by novio-bot[bot]
       # and the release PR triggers CI (GITHUB_TOKEN events do not).
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           app-id: ${{ vars.NOVIO_BOT_APP_ID }}
