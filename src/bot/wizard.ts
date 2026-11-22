@@ -198,7 +198,7 @@ export const SERVICE_HELP = "Jei nežinote – rinkitės bendrą konsultaciją (
 export const SERVICE_HELP_NO_GENERAL = "Jei nežinote, kurios – rinkitės „Bet kuri paslauga“.";
 export const GENERAL_SERVICE = "Bendra konsultacija";
 export const DUPLICATE_WATCH = "Toks stebėjimas jau yra.";
-const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>gruodžio 15</i>.";
+const DATE_HELP = "Pavyzdžiui: <i>2027-03-15</i> arba <i>kovo 15</i>.";
 
 // ---------- state ----------
 
@@ -242,7 +242,7 @@ export function longDateTime(ms: number): string {
   return `${longDate.format(ms)} ${vilniusTime(ms)}`;
 }
 
-/** "2026 m. gruodžio 15 d." for a YYYY-MM-DD date. */
+/** "2027 m. kovo 15 d." for a YYYY-MM-DD date. */
 function longIsoDate(date: string): string {
   return longDate.format(vilniusMidnight(date) + 12 * 3600_000);
 }
@@ -336,9 +336,9 @@ function monthFromWord(word: string): number | null {
 }
 
 /**
- * Reads year-month-day dates the way Lithuanians write them: "2027-03-15", "2026.12.15", "2026 12 15",
- * "12-15", "12.15", "gruodžio 15", "gruodžio 15 d.", "2026 m. gruodžio 15 d." (any case, with or without
- * diacritics). Day-first ("15.12", "15.12.2026") only when the first number cannot be a month (> 12).
+ * Reads year-month-day dates the way Lithuanians write them: "2027-03-15", "2027.03.15", "2027 03 15",
+ * "03-15", "03.15", "kovo 15", "kovo 15 d.", "2027 m. kovo 15 d." (any case, with or without
+ * diacritics). Day-first ("15.03", "15.03.2027") only when the first number cannot be a month (> 12).
  * Without a year, a date already past this year means next year. `today` is YYYY-MM-DD.
  */
 export function parseUntilDate(input: string, today: string): { date: string } | { error: "invalid" | "past" } {
@@ -387,7 +387,7 @@ function placeLine(data: WizardData): string {
   return `${escapeHtml(data.specialtyLabel ?? "")}, ${escapeHtml(data.municipalityName ?? "")}`;
 }
 
-/** Value for the "Iki:" line, always in words: "2026 m. gruodžio 15 d." or "bet kada". */
+/** Value for the "Iki:" line, always in words: "2027 m. kovo 15 d." or "bet kada". */
 function untilText(data: WizardData): string {
   return data.untilDate ? longIsoDate(data.untilDate) : "bet kada";
 }

@@ -125,7 +125,7 @@ export function watchCard(watch: WatchView, now: number): string {
   return lines.join("\n");
 }
 
-/** "2026 m. gruodžio 15 d." for a YYYY-MM-DD date. */
+/** "2027 m. kovo 15 d." for a YYYY-MM-DD date. */
 export function dateInWords(date: string): string {
   // Noon avoids any edge of the day when formatting in Vilnius time.
   return longDate.format(vilniusMidnight(date) + 12 * 3600_000);

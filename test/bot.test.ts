@@ -16,8 +16,8 @@ const SECRET = "test_webhook-secret";
 const CRITERIA: WatchCriteria = {
   municipalityId: 6,
   organizationId: 1000097423,
-  professionCode: 221210,
-  label: "Dermatovenerologas",
+  professionCode: 221221,
+  label: "Kardiologas",
   organizationName: "VšĮ „Kauno klinikos“",
 };
 
@@ -159,8 +159,8 @@ describe("messages", () => {
     await db.prepare("UPDATE watches SET last_checked_at = ? WHERE id = ?").bind(NOW, a).run();
     await send(message(ALICE, texts.BTN_LIST));
     const [first, second] = sent();
-    expect(first.text).toContain("<b>📌 Dermatovenerologas · Kauno klinikos</b>");
-    expect(first.text).toContain("🗓️ Iki 2026 m. gruodžio 15 d.");
+    expect(first.text).toContain("<b>📌 Kardiologas · Kauno klinikos</b>");
+    expect(first.text).toContain("🗓️ Iki 2027 m. kovo 15 d.");
     expect(first.text).toContain("🕒 Tikrinta: ką tik");
     expect(first.text).not.toContain("📅");
     expect(first.reply_markup.inline_keyboard[0].map((x: any) => x.callback_data)).toEqual([`p:${a}`, `d:${a}`]);
@@ -189,7 +189,7 @@ describe("callback ownership", () => {
     for (const data of [`p:${aliceWatch}`, `d:${aliceWatch}`, `dy:${aliceWatch}`, `dn:${aliceWatch}`]) await send(callback(BOB, data));
     expect(await status(aliceWatch)).toBe("active");
     expect(answers().every((a) => a.text === texts.WATCH_NOT_FOUND)).toBe(true);
-    expect(edits().some((e) => e.text.includes("Dermatovenerologas"))).toBe(false);
+    expect(edits().some((e) => e.text.includes("Kardiologas"))).toBe(false);
   });
 
   it("ignores a button pressed by a different user than the chat", async () => {
@@ -282,7 +282,7 @@ describe("admin commands", () => {
     expect(sent().at(-1).text).not.toMatch(/\bIPR\b/i);
 
     await send(message(ADMIN, "/queue"));
-    expect(sent().at(-1).text).toContain("Dermatovenerologas");
+    expect(sent().at(-1).text).toContain("Kardiologas");
 
     await send(message(ADMIN, "/pause@vizito_bot"));
     expect(await row("SELECT value FROM settings WHERE key = 'checks_paused'")).toEqual({ value: "1" });

@@ -20,7 +20,7 @@ const TOKEN = "123:test-token";
 /** Epoch ms for a Europe/Vilnius wall-clock time in winter (UTC+2). */
 const lt = (local: string) => Date.parse(local + ":00+02:00");
 
-const DERMA: WatchCriteria = { municipalityId: 6, organizationId: ORG, professionCode: 221210, paymentType: 0, referralNeedType: 0 };
+const CARDIO: WatchCriteria = { municipalityId: 6, organizationId: ORG, professionCode: 221221, paymentType: 0, referralNeedType: 0 };
 const JONAITIS: WatchCriteria = { municipalityId: 6, organizationId: ORG, specialistId: 9000000001, paymentType: 0, referralNeedType: 0 };
 
 interface Group {
@@ -125,8 +125,8 @@ beforeEach(async () => {
   await ensureUser(db, USER, false, NOW);
 });
 
-/** A single adult derma group whose calendar has one day with the given slots. */
-function oneDay(day: string, slots: Slot[], name = "Dermatovenerologija (Bendroji) II lygis") {
+/** A single adult cardiology group whose calendar has one day with the given slots. */
+function oneDay(day: string, slots: Slot[], name = "Kardiologija (Bendroji) II lygis") {
   net.summary = () => [{ serviceId: 145, name, earliest: slots[0]?.date ?? lt(day + "T08:00") }];
   net.calendar = () => [lt(day + "T00:00")];
   net.slots = () => slots;
@@ -134,7 +134,7 @@ function oneDay(day: string, slots: Slot[], name = "Dermatovenerologija (Bendroj
 
 describe("checking flow", () => {
   it("empty summary is a success with no messages", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
     const report = await run();
     expect(report).toMatchObject({ groupsChecked: 1, notificationsSent: 0, subrequests: 1 });
     expect(net.messages).toHaveLength(0);
@@ -143,7 +143,7 @@ describe("checking flow", () => {
   });
 
   it("matching visit sends exactly one digest with a registration button", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "Dermatovenerologas" }, untilDate: "2027-03-15" }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: { ...CARDIO, label: "Kardiologas" }, untilDate: "2027-03-15" }, NOW);
     oneDay("2026-12-01", [{ id: 9001, date: lt("2026-12-01T09:40"), doctorId: 555, doctor: "ONA ONAITĖ" }]);
     const report = await run();
     expect(report.notificationsSent).toBe(1);
@@ -151,7 +151,7 @@ describe("checking flow", () => {
     const msg = net.messages[0];
     expect(msg.chat_id).toBe(USER);
     expect(msg.text).toBe(
-      "🔔 Atsirado laisvų laikų\nDermatovenerologas · Kauno klinikos\n\n🗓️ 2026 m. gruodžio 1 d., antradienis\n<b>09:40</b> – Ona Onaitė\n<i>Dermatovenerologija (Bendroji) II lygis · reikia siuntimo</i>\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
+      "🔔 Atsirado laisvų laikų\nKardiologas · Kauno klinikos\n\n🗓️ 2026 m. gruodžio 1 d., antradienis\n<b>09:40</b> – Ona Onaitė\n<i>Kardiologija (Bendroji) II lygis · reikia siuntimo</i>\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).",
     );
     expect(msg.parse_mode).toBe("HTML");
     expect(msg.text).not.toMatch(/IPR/i);
@@ -168,46 +168,46 @@ describe("checking flow", () => {
   });
 
   it("ignores children's services unless the watch asks for them", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
-    oneDay("2026-12-01", [{ id: 1, date: lt("2026-12-01T10:00") }], "Dermatovenerologija (Vaikams)");
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    oneDay("2026-12-01", [{ id: 1, date: lt("2026-12-01T10:00") }], "Kardiologija (Vaikams)");
     await run();
     expect(net.messages).toHaveLength(0);
     expect(net.count("/api/appointments/dates/public")).toBe(0);
 
-    await createWatch(db, { chatId: ADMIN, criteria: { ...DERMA, includeChildren: true }, untilDate: null }, NOW);
+    await createWatch(db, { chatId: ADMIN, criteria: { ...CARDIO, includeChildren: true }, untilDate: null }, NOW);
     net.reset();
     await run({ now: NOW + 1 });
     expect(net.messages.map((m) => m.chat_id)).toEqual([ADMIN]);
   });
 
   it("treats 2027-03-15 as inclusive in Europe/Vilnius", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
     oneDay("2027-03-15", [
       { id: 1, date: lt("2027-03-15T23:30") },
-      { id: 2, date: lt("2026-12-16T00:10") }, // 22:10 UTC on 12-15: the old UTC bound wrongly included it
+      { id: 2, date: lt("2027-03-16T00:10") }, // 22:10 UTC on 03-15: the old UTC bound wrongly included it
     ]);
     await run();
     expect(net.messages).toHaveLength(1);
-    expect(net.messages[0].text).toContain("gruodžio 15 d.");
+    expect(net.messages[0].text).toContain("kovo 15 d.");
     expect(net.messages[0].text).toContain("<b>23:30</b> – ");
     expect(net.messages[0].text).not.toContain("00:10");
     const cal = net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams;
-    expect(Number(cal.get("rightBound"))).toBe(lt("2026-12-16T00:00") - 1);
+    expect(Number(cal.get("rightBound"))).toBe(lt("2027-03-16T00:00") - 1);
     expect(vilniusEndOfDay("2027-03-15")).toBeLessThan(Date.parse("2027-03-15T23:59:59.999Z"));
     expect(vilniusEndOfDay("2026-07-15")).toBe(Date.parse("2026-07-16T00:00:00+03:00") - 1);
   });
 
   it("does not call the calendar when the earliest time is after every until date", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
-    oneDay("2026-12-16", [{ id: 1, date: lt("2026-12-16T00:10") }]);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
+    oneDay("2027-03-16", [{ id: 1, date: lt("2027-03-16T00:10") }]);
     await run();
     expect(net.count("/api/appointments/dates/public")).toBe(0);
     expect(net.messages).toHaveLength(0);
   });
 
   it("fetches slots only for the earliest 2 calendar dates", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
-    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-01T08:00") }];
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-01T08:00") }];
     net.calendar = () => [lt("2026-12-03T00:00"), lt("2026-12-01T00:00"), lt("2026-12-02T00:00")];
     net.slots = (q) => [{ id: Number(q.get("date")), date: Number(q.get("date")) + 9 * 3600_000 }];
     await run();
@@ -218,8 +218,8 @@ describe("checking flow", () => {
   });
 
   it(`one digest per run with the ${MAX_SLOTS_PER_DIGEST} earliest slots, grouped by date`, async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
-    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-01T08:00") }];
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-01T08:00") }];
     net.calendar = () => [lt("2026-12-01T00:00"), lt("2026-12-02T00:00")];
     net.slots = (q) =>
       Number(q.get("date")) === lt("2026-12-01T00:00")
@@ -231,8 +231,8 @@ describe("checking flow", () => {
     const { text, reply_markup } = net.messages[0];
     expect(text.match(/^<b>\d\d:\d\d<\/b> – /gm)).toEqual(["08:00", "09:00", "11:00", "12:00", "09:00"].map((t) => `<b>${t}</b> – `));
     expect(text.match(/🗓️ .*/g)).toEqual(["🗓️ 2026 m. gruodžio 1 d., antradienis", "🗓️ 2026 m. gruodžio 2 d., trečiadienis"]);
-    expect(text).toContain("<b>08:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n<b>09:00</b>");
-    expect(text).toContain("<b>12:00</b> – Rūta Čepaitė-Šeškė\n<i>Derma · reikia siuntimo</i>\n\n🗓️ 2026 m. gruodžio 2 d.");
+    expect(text).toContain("<b>08:00</b> – Rūta Čepaitė-Šeškė\n<i>Kardio · reikia siuntimo</i>\n\n<b>09:00</b>");
+    expect(text).toContain("<b>12:00</b> – Rūta Čepaitė-Šeškė\n<i>Kardio · reikia siuntimo</i>\n\n🗓️ 2026 m. gruodžio 2 d.");
     expect(text).not.toContain("10:00");
     expect(reply_markup.inline_keyboard.map((r: any[]) => (expect(r).toHaveLength(1), r[0].text))).toEqual([
       // Two dates: every button names its date, so equal times on different days need no surname.
@@ -253,7 +253,7 @@ describe("checking flow", () => {
   });
 
   it("frontier: a new earlier slot sends one digest, a new later slot sends none", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     const base = [{ id: 1, date: lt("2026-12-10T10:00") }];
     oneDay("2026-12-10", base);
     await run();
@@ -267,7 +267,7 @@ describe("checking flow", () => {
 
     // Cancellation frees an earlier slot: one digest with just that slot.
     net.reset();
-    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-03T08:30") }];
+    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-03T08:30") }];
     net.calendar = () => [lt("2026-12-03T00:00"), lt("2026-12-10T00:00")];
     net.slots = (q) =>
       Number(q.get("date")) === lt("2026-12-03T00:00") ? [{ id: 3, date: lt("2026-12-03T08:30") }] : [...base, { id: 2, date: lt("2026-12-10T11:00") }];
@@ -280,21 +280,21 @@ describe("checking flow", () => {
   });
 
   it("escapes HTML in every dynamic field", async () => {
-    await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "A&B <test>" }, untilDate: null }, NOW);
-    oneDay("2026-12-01", [{ id: 1, date: lt("2026-12-01T10:00"), doctor: "ONA <B> & CO" }], "Derma <script>&amp;</script>");
+    await createWatch(db, { chatId: USER, criteria: { ...CARDIO, label: "A&B <test>" }, untilDate: null }, NOW);
+    oneDay("2026-12-01", [{ id: 1, date: lt("2026-12-01T10:00"), doctor: "ONA <B> & CO" }], "Kardio <script>&amp;</script>");
     await run();
     const { text, parse_mode } = net.messages[0];
     expect(parse_mode).toBe("HTML");
     expect(text).toContain("A&amp;B &lt;test&gt; · Kauno klinikos\n");
     expect(text).toContain("<b>10:00</b> – Ona &lt;b&gt; &amp; Co\n");
-    expect(text).toContain("<i>Derma &lt;script&gt;&amp;amp;&lt;/script&gt; · reikia siuntimo</i>");
+    expect(text).toContain("<i>Kardio &lt;script&gt;&amp;amp;&lt;/script&gt; · reikia siuntimo</i>");
     expect(text.replace(/<\/?[bi]>/g, "")).not.toMatch(/[<>]/);
     expect(escapeHtml("a & <b> > c")).toBe("a &amp; &lt;b&gt; &gt; c");
   });
 
   it("tags: slot-level names win, summary type codes are the fallback", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
-    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-01T08:00"), fund: "M", referral: "T" }];
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-01T08:00"), fund: "M", referral: "T" }];
     net.calendar = () => [lt("2026-12-01T00:00")];
     net.slots = () => [
       { id: 1, date: lt("2026-12-01T08:00") }, // summary codes: M + T
@@ -304,27 +304,27 @@ describe("checking flow", () => {
     ];
     await run();
     expect(net.messages[0].text.match(/<i>.*<\/i>/g)).toEqual([
-      "<i>Derma · reikia siuntimo · mokamas</i>",
-      "<i>Derma · reikia siuntimo</i>",
-      "<i>Derma · mokamas</i>",
-      "<i>Derma</i>",
+      "<i>Kardio · reikia siuntimo · mokamas</i>",
+      "<i>Kardio · reikia siuntimo</i>",
+      "<i>Kardio · mokamas</i>",
+      "<i>Kardio</i>",
     ]);
   });
 
   it("until_date is still respected together with the frontier", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
-    oneDay("2026-12-16", [{ id: 1, date: lt("2026-12-16T09:00") }]);
-    net.summary = () => [{ serviceId: 145, name: "Derma", earliest: lt("2026-12-14T09:00") }];
-    net.calendar = () => [lt("2026-12-14T00:00"), lt("2026-12-16T00:00")];
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
+    oneDay("2027-03-16", [{ id: 1, date: lt("2027-03-16T09:00") }]);
+    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2027-03-14T09:00") }];
+    net.calendar = () => [lt("2027-03-14T00:00"), lt("2027-03-16T00:00")];
     net.slots = (q) => [{ id: Number(q.get("date")), date: Number(q.get("date")) + 9 * 3600_000 }];
     await run();
     expect(net.messages).toHaveLength(1);
-    expect(net.messages[0].text).toContain("gruodžio 14 d.");
-    expect(net.messages[0].text).not.toContain("gruodžio 16 d.");
+    expect(net.messages[0].text).toContain("kovo 14 d.");
+    expect(net.messages[0].text).not.toContain("kovo 16 d.");
   });
 
   it("does not repeat the same visit on the next run", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     oneDay("2026-12-01", [{ id: 77, date: lt("2026-12-01T10:00") }]);
     await run();
     net.reset();
@@ -334,7 +334,7 @@ describe("checking flow", () => {
   });
 
   it("IPR 500: no message, error recorded", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     net.iprStatus = 500;
     await run();
     expect(net.messages).toHaveLength(0);
@@ -347,7 +347,7 @@ describe("checking flow", () => {
   });
 
   it("IPR 429 backs off the query for 30 minutes", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     net.iprStatus = 429;
     await run();
     net.reset();
@@ -357,7 +357,7 @@ describe("checking flow", () => {
   });
 
   it("alerts the admin once after 4 consecutive failures, again only after recovery", async () => {
-    await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "Dermatovenerologas", organizationName: "VšĮ „Kauno klinikos“" }, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: { ...CARDIO, label: "Kardiologas", organizationName: "VšĮ „Kauno klinikos“" }, untilDate: null }, NOW);
     const admin = () => net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text as string);
     net.iprStatus = 500;
     for (let i = 0; i < 6; i++) await run({ now: NOW + i * 15 * MIN });
@@ -366,7 +366,7 @@ describe("checking flow", () => {
 
     net.iprStatus = 200;
     await run({ now: NOW + 7 * 15 * MIN });
-    expect(admin().slice(2)).toEqual(["✅ Vėl sėkmingai tikrinama: Dermatovenerologas · Kauno klinikos", "✅ e.sveikata vėl atsako (neveikė ~105 min.)."]);
+    expect(admin().slice(2)).toEqual(["✅ Vėl sėkmingai tikrinama: Kardiologas · Kauno klinikos", "✅ e.sveikata vėl atsako (neveikė ~105 min.)."]);
     await run({ now: NOW + 8 * 15 * MIN });
     expect(admin()).toHaveLength(4);
 
@@ -376,14 +376,14 @@ describe("checking flow", () => {
   });
 
   it("outage alert: needs 3 runs in a row where every attempted search failed; runs that attempt nothing do not count", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     await createWatch(db, { chatId: USER, criteria: JONAITIS, untilDate: null }, NOW);
     // Only the outage messages (the per-group alert fires here too).
     const admin = () => net.messages.map((m) => m.text as string).filter((t) => t.includes("e.sveikata"));
     // One group fails, the other answers: not an outage.
-    const failDerma: typeof fetch = (input, init) =>
+    const failCardio: typeof fetch = (input, init) =>
       new URL(String(input)).searchParams.get("professionCode") ? Promise.resolve(new Response("x", { status: 502 })) : net.fetch(input, init);
-    for (let i = 0; i < 3; i++) await runChecks(env, { fetch: failDerma, now: NOW + i * 15 * MIN, log: () => {} });
+    for (let i = 0; i < 3; i++) await runChecks(env, { fetch: failCardio, now: NOW + i * 15 * MIN, log: () => {} });
     expect(admin()).toEqual([]);
 
     net.iprStatus = 503; // backs off 30 min: runs inside the backoff attempt nothing and leave the count alone
@@ -400,7 +400,7 @@ describe("checking flow", () => {
   });
 
   it("outage alert names a failure without HTTP status by its type only", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     const down: typeof fetch = (input, init) =>
       new URL(String(input)).hostname === "api.telegram.org" ? net.fetch(input, init) : Promise.reject(new TypeError("connection refused"));
     for (let i = 0; i < 3; i++) await runChecks(env, { fetch: down, now: NOW + i * 15 * MIN, log: () => {} });
@@ -408,7 +408,7 @@ describe("checking flow", () => {
   });
 
   it("DEV_MODE failure simulation: no network call, every group every run, alerts and recovers at once", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: { ...DERMA, label: "Dermatovenerologas", organizationName: "VšĮ „Kauno klinikos“" }, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: { ...CARDIO, label: "Kardiologas", organizationName: "VšĮ „Kauno klinikos“" }, untilDate: null }, NOW);
     env.DEV_MODE = "1";
     await setSimulatedFailure(db, true);
     const admin = () => net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text as string);
@@ -423,13 +423,13 @@ describe("checking flow", () => {
     expect(await run({ now: NOW + 4 * MIN })).toMatchObject({ groupsChecked: 1 });
     expect(net.calls.some((c) => c.url.hostname !== "api.telegram.org")).toBe(true);
     expect(await row("SELECT consecutive_failures, alert_sent FROM search_runs")).toEqual({ consecutive_failures: 0, alert_sent: 0 });
-    expect(admin().slice(2)).toEqual(["✅ Vėl sėkmingai tikrinama: Dermatovenerologas · Kauno klinikos", "✅ e.sveikata vėl atsako (neveikė ~4 min.)."]);
+    expect(admin().slice(2)).toEqual(["✅ Vėl sėkmingai tikrinama: Kardiologas · Kauno klinikos", "✅ e.sveikata vėl atsako (neveikė ~4 min.)."]);
     // Only once: the next run follows the due rule again.
     expect(await run({ now: NOW + 5 * MIN })).toMatchObject({ groupsChecked: 0 });
   });
 
   it("the failure simulation flag does nothing without DEV_MODE", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     await setSimulatedFailure(db, true);
     await run();
     expect(net.calls.some((c) => c.url.hostname !== "api.telegram.org")).toBe(true);
@@ -442,7 +442,7 @@ describe("checking flow", () => {
   });
 
   it("Telegram failure: not marked notified, frontier unchanged, retried next run", async () => {
-    const id = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     oneDay("2026-12-01", [{ id: 5, date: lt("2026-12-01T10:00") }]);
     net.telegramOk = false;
     expect((await run()).notificationsSent).toBe(0);
@@ -460,12 +460,12 @@ describe("checking flow", () => {
   });
 
   it("two watches with the same query share one IPR summary call", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
-    await createWatch(db, { chatId: ADMIN, criteria: { ...DERMA }, untilDate: null }, NOW);
-    oneDay("2026-12-20", [{ id: 3, date: lt("2026-12-20T10:00") }]);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
+    await createWatch(db, { chatId: ADMIN, criteria: { ...CARDIO }, untilDate: null }, NOW);
+    oneDay("2027-03-20", [{ id: 3, date: lt("2027-03-20T10:00") }]);
     await run();
     expect(net.summaryCalls).toHaveLength(1);
-    // until_date is applied after the shared search: only the open-ended watch gets 12-20.
+    // until_date is applied after the shared search: only the open-ended watch gets 03-20.
     expect(net.messages.map((m) => m.chat_id)).toEqual([ADMIN]);
   });
 
@@ -508,14 +508,14 @@ describe("checking flow", () => {
   });
 
   it("does nothing when checks_paused = '1'", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     await db.prepare("INSERT INTO settings (key, value) VALUES ('checks_paused', '1')").run();
     expect(await run()).toMatchObject({ skipped: "paused", subrequests: 0 });
     expect(net.calls).toHaveLength(0);
   });
 
   it("does not overlap with a run still holding the lock", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     await db.prepare("INSERT INTO settings (key, value) VALUES ('check_lock', ?)").bind(String(NOW - 60_000)).run();
     expect(await run()).toMatchObject({ skipped: "locked" });
     expect((await run({ now: NOW + 11 * 60_000 })).skipped).toBeUndefined();
@@ -527,7 +527,7 @@ describe("spreading and skipping", () => {
   const detailCalls = () => net.count("/api/appointments/dates/public") + net.count("/api/appointments/public");
 
   it("a group is checked again only once its last check is ~15 min old, cron jitter included", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     await run({ now: NOW + 3_000 });
     expect(net.summaryCalls).toHaveLength(1);
     expect(await run({ now: NOW + 5 * MIN })).toMatchObject({ groupsChecked: 0, groupsDeferred: 0, subrequests: 0 });
@@ -536,10 +536,10 @@ describe("spreading and skipping", () => {
   });
 
   it("a new watch makes its already-checked group due at once", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     oneDay(DAY, [{ id: 1, date: lt(DAY + "T10:00") }]);
     await run();
-    await createWatch(db, { chatId: ADMIN, criteria: DERMA, untilDate: null }, NOW + MIN);
+    await createWatch(db, { chatId: ADMIN, criteria: CARDIO, untilDate: null }, NOW + MIN);
     net.reset();
     await run({ now: NOW + 5 * MIN });
     // The summary is unchanged, but the new watch has never seen the details: they are fetched.
@@ -594,7 +594,7 @@ describe("spreading and skipping", () => {
   });
 
   it("a Telegram failure is retried on the next check instead of being skipped", async () => {
-    await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     oneDay(DAY, [{ id: 5, date: lt(DAY + "T10:00") }]);
     net.telegramOk = false;
     await run();
@@ -661,7 +661,7 @@ describe("digest formatting", () => {
 
   it("formats Lithuanian dates and short organization names", () => {
     expect(lithuanianDay(Date.parse("2027-01-22T10:00:00+02:00"))).toBe("2027 m. sausio 22 d., penktadienis");
-    expect(lithuanianDay(Date.parse("2027-03-15T23:30:00+02:00"))).toBe("2026 m. gruodžio 15 d., antradienis");
+    expect(lithuanianDay(Date.parse("2027-03-15T23:30:00+02:00"))).toBe("2027 m. kovo 15 d., pirmadienis");
     expect(shortOrganization("VšĮ Lietuvos sveikatos mokslų universiteto ligoninė Kauno klinikos")).toBe("Kauno klinikos");
     expect(shortOrganization("UAB „Medicina practica“")).toBe("Medicina practica");
     expect(shortOrganization("Lietuvos sveikatos mokslų universiteto Kauno ligoninė")).toBe("LSMU Kauno ligoninė");
@@ -679,27 +679,27 @@ describe("digest formatting", () => {
 describe("watch service", () => {
   it(`limits non-admins to ${MAX_ACTIVE_WATCHES} active watches`, async () => {
     const ids = [];
-    for (let i = 0; i < MAX_ACTIVE_WATCHES; i++) ids.push(await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW));
-    await expect(createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW)).rejects.toBeInstanceOf(WatchLimitError);
+    for (let i = 0; i < MAX_ACTIVE_WATCHES; i++) ids.push(await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW));
+    await expect(createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW)).rejects.toBeInstanceOf(WatchLimitError);
     await setWatchStatus(db, USER, ids[0]!, "paused");
-    const extra = await createWatch(db, { chatId: USER, criteria: DERMA, untilDate: null }, NOW);
+    const extra = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     await expect(setWatchStatus(db, USER, ids[0]!, "active")).rejects.toBeInstanceOf(WatchLimitError);
     expect(extra).toBeGreaterThan(0);
-    for (let i = 0; i < 5; i++) await createWatch(db, { chatId: ADMIN, criteria: DERMA, untilDate: null }, NOW);
+    for (let i = 0; i < 5; i++) await createWatch(db, { chatId: ADMIN, criteria: CARDIO, untilDate: null }, NOW);
   });
 
   it("query_key ignores non-query fields and is order-independent", async () => {
-    const a = await queryKey(DERMA);
-    expect(await queryKey({ referralNeedType: 0, paymentType: 0, professionCode: 221210, organizationId: ORG, municipalityId: 6 })).toBe(a);
-    expect(await queryKey({ ...DERMA, includeChildren: true })).toBe(a);
-    expect(await queryKey({ municipalityId: 6, organizationId: ORG, professionCode: 221210 })).toBe(a);
+    const a = await queryKey(CARDIO);
+    expect(await queryKey({ referralNeedType: 0, paymentType: 0, professionCode: 221221, organizationId: ORG, municipalityId: 6 })).toBe(a);
+    expect(await queryKey({ ...CARDIO, includeChildren: true })).toBe(a);
+    expect(await queryKey({ municipalityId: 6, organizationId: ORG, professionCode: 221221 })).toBe(a);
     expect(await queryKey(JONAITIS)).not.toBe(a);
   });
 });
 
 describe("digest buttons", () => {
   const slot = (date: number, doctor: string): DigestSlot => ({ date, doctor, service: "Konsultacija", organization: "UAB Klinika", url: "https://x.test/" + date + doctor, referralRequired: false, paid: false });
-  const texts = (slots: DigestSlot[]) => digestMessage(slots, "Dermatologas").buttons.map((b) => b.text);
+  const texts = (slots: DigestSlot[]) => digestMessage(slots, "Kardiologas").buttons.map((b) => b.text);
 
   it("one date: time only; surname only for equal times", () => {
     expect(texts([slot(lt("2026-12-02T14:00"), "Ona Onaitė"), slot(lt("2026-12-02T14:00"), "Rūta Rūtaitė"), slot(lt("2026-12-02T15:00"), "Ona Onaitė")])).toEqual([
@@ -718,7 +718,7 @@ describe("digest buttons", () => {
   });
 
   it("titles and digests use the same short institution name", () => {
-    const { text } = digestMessage([{ ...slot(lt("2026-12-02T14:00"), "Ona Onaitė"), organization: "Aušros medicinos centras, UAB" }], "Dermatologas");
-    expect(text).toContain("Dermatologas · Aušros medicinos centras\n");
+    const { text } = digestMessage([{ ...slot(lt("2026-12-02T14:00"), "Ona Onaitė"), organization: "Aušros medicinos centras, UAB" }], "Kardiologas");
+    expect(text).toContain("Kardiologas · Aušros medicinos centras\n");
   });
 });

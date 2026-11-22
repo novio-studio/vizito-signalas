@@ -17,16 +17,16 @@ const BOB = 333;
 const lt = (local: string) => Date.parse(local + ":00+02:00");
 const NOW = lt("2026-12-10T12:00");
 
-const DERMA: WatchCriteria = {
+const CARDIO: WatchCriteria = {
   municipalityId: 6,
   organizationId: ORG,
-  professionCode: 221210,
+  professionCode: 221221,
   paymentType: 0,
   referralNeedType: 0,
-  label: "Dermatovenerologas",
+  label: "Kardiologas",
   organizationName: "VšĮ „Kauno klinikos“",
 };
-const other = (i: number): WatchCriteria => ({ ...DERMA, professionCode: 300000 + i });
+const other = (i: number): WatchCriteria => ({ ...CARDIO, professionCode: 300000 + i });
 
 interface Call {
   url: URL;
@@ -59,7 +59,7 @@ class FakeNet {
                   {
                     practitionerId: null,
                     healthcareServiceId: 145,
-                    healthcareServiceName: "Dermatovenerologija (Bendroji) II lygis",
+                    healthcareServiceName: "Kardiologija (Bendroji) II lygis",
                     fundType: { type: "N", name: null },
                     referralNeed: { type: "T", name: null },
                     organizationId: ORG,
@@ -126,7 +126,7 @@ beforeEach(async () => {
 
 describe("watch expiry", () => {
   it("expires after the end of the until date in Vilnius, not UTC, and sends one notice", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
 
     // 23:59 on 15 December in Vilnius: still the last day.
     await run(lt("2027-03-15T23:59"));
@@ -144,7 +144,7 @@ describe("watch expiry", () => {
     expect(net.messages).toHaveLength(1);
     const notice = net.messages[0];
     expect(notice.chat_id).toBe(ALICE);
-    expect(notice.text).toBe("⌛ Stebėjimas baigėsi\nDermatovenerologas · Kauno klinikos\nIki 2026 m. gruodžio 15 d. laisvo laiko neradau.");
+    expect(notice.text).toBe("⌛ Stebėjimas baigėsi\nKardiologas · Kauno klinikos\nIki 2027 m. kovo 15 d. laisvo laiko neradau.");
     expect(notice.reply_markup.inline_keyboard).toEqual([
       [{ text: "🔁 Stebėti dar mėnesį", callback_data: `x:${id}` }],
       [{ text: "➕ Naujas stebėjimas", callback_data: "nw" }],
@@ -158,7 +158,7 @@ describe("watch expiry", () => {
   });
 
   it("paused watches expire too; watches without an until date never do", async () => {
-    const paused = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2026-12-01" }, NOW);
+    const paused = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2026-12-01" }, NOW);
     await db.prepare("UPDATE watches SET status = 'paused' WHERE id = ?").bind(paused).run();
     const forever = await createWatch(db, { chatId: ALICE, criteria: other(1), untilDate: null }, NOW);
     await run(NOW);
@@ -189,7 +189,7 @@ describe("watch expiry", () => {
   });
 
   it("deletes expired watches 30 days after expiry", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2026-12-05" }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2026-12-05" }, NOW);
     await db.prepare("INSERT INTO notified (watch_id, appointment_id, notified_at) VALUES (?, '9', ?)").bind(id, NOW).run();
     await run(NOW);
     await run(NOW + EXPIRED_KEPT_MS - 60_000);
@@ -202,10 +202,10 @@ describe("watch expiry", () => {
 
 describe("extend button", () => {
   let id: number;
-  const today = lt("2026-12-16T09:00");
+  const today = lt("2027-03-16T09:00");
   beforeEach(async () => {
-    id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2027-03-15" }, NOW);
-    await db.prepare("UPDATE watches SET frontier_at = '2026-12-12T08:00:00.000Z' WHERE id = ?").bind(id).run();
+    id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
+    await db.prepare("UPDATE watches SET frontier_at = '2027-03-12T08:00:00.000Z' WHERE id = ?").bind(id).run();
     await run(today);
     net.reset();
   });
@@ -214,12 +214,12 @@ describe("extend button", () => {
     await handle(callback(ALICE, `x:${id}`), today);
     expect(await row("SELECT status, until_date, expired_at, frontier_at, criteria_json FROM watches WHERE id = ?", id)).toEqual({
       status: "active",
-      until_date: "2027-01-16",
+      until_date: "2027-04-16",
       expired_at: null,
       frontier_at: null,
-      criteria_json: JSON.stringify(DERMA),
+      criteria_json: JSON.stringify(CARDIO),
     });
-    expect(net.method("answerCallbackQuery")[0].text).toBe("Stebėsiu iki 2027 m. sausio 16 d.");
+    expect(net.method("answerCallbackQuery")[0].text).toBe("Stebėsiu iki 2027 m. balandžio 16 d.");
     expect(net.method("editMessageText")[0].text).toContain("✅ Stebima");
 
     // Checked again on the next run.
@@ -236,7 +236,7 @@ describe("extend button", () => {
   });
 
   it("respects the duplicate rule", async () => {
-    const twin = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2027-01-16" }, NOW);
+    const twin = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2027-04-16" }, NOW);
     await handle(callback(ALICE, `x:${id}`), today);
     expect(await statusOf(id)).toBe("expired");
     expect(net.method("editMessageText")[0].text).toBe("Toks stebėjimas jau yra.");
@@ -264,9 +264,9 @@ describe("gone chats", () => {
     [403, "Forbidden: user is deactivated"],
     [400, "Bad Request: chat not found"],
   ])("%i %s: deletes the user and all their data, never retries, and the run goes on", async (status, description) => {
-    const aliceWatch = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
-    await createWatch(db, { chatId: ALICE, criteria: { ...DERMA, includeChildren: true }, untilDate: null }, NOW);
-    await createWatch(db, { chatId: BOB, criteria: DERMA, untilDate: null }, NOW);
+    const aliceWatch = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
+    await createWatch(db, { chatId: ALICE, criteria: { ...CARDIO, includeChildren: true }, untilDate: null }, NOW);
+    await createWatch(db, { chatId: BOB, criteria: CARDIO, untilDate: null }, NOW);
     await db.prepare("INSERT INTO wizard_state (chat_id, step, data_json, updated_at) VALUES (?, 'who', '{}', ?)").bind(ALICE, NOW).run();
     net.telegram = (chatId) => (chatId === ALICE ? tgError(status, description) : null);
 
@@ -285,14 +285,14 @@ describe("gone chats", () => {
   });
 
   it("other 400 errors keep the user", async () => {
-    await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     net.telegram = () => tgError(400, "Bad Request: can't parse entities");
     await run(NOW);
     expect(await row("SELECT 1 AS x FROM users WHERE chat_id = ?", ALICE)).toEqual({ x: 1 });
   });
 
   it("also when the expiry notice or a bot reply hits a gone chat", async () => {
-    await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2026-12-01" }, NOW);
+    await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2026-12-01" }, NOW);
     net.telegram = (chatId) => (chatId === ALICE ? tgError(403, "Forbidden: bot was blocked by the user") : null);
     await run(NOW);
     expect(await row("SELECT 1 AS x FROM users WHERE chat_id = ?", ALICE)).toBeNull();
@@ -304,9 +304,9 @@ describe("gone chats", () => {
   });
 
   it("/stats shows expired watches and users removed in the last 7 days", async () => {
-    await createWatch(db, { chatId: BOB, criteria: DERMA, untilDate: "2026-12-01" }, NOW);
+    await createWatch(db, { chatId: BOB, criteria: CARDIO, untilDate: "2026-12-01" }, NOW);
     await db.prepare("INSERT INTO removed_users (removed_at, reason) VALUES (?, 'old')").bind(NOW - 8 * 86_400_000).run();
-    await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     net.telegram = (chatId) => (chatId === ALICE ? tgError(403, "Forbidden: bot was blocked by the user") : null);
     await run(NOW);
     net.reset();
@@ -322,7 +322,7 @@ describe("Telegram 429", () => {
   });
 
   it("waits a short retry_after once and then sends", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     net.telegram = (_chat, n) => (n === 0 ? tgError(429, "Too Many Requests: retry after 3", 3) : null);
     const report = await run(NOW);
     expect(sleeps).toEqual([3000]);
@@ -331,8 +331,8 @@ describe("Telegram 429", () => {
   });
 
   it("over 10 s: skips the rest of the run's notifications and marks nothing", async () => {
-    const a = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
-    const b = await createWatch(db, { chatId: BOB, criteria: { ...DERMA, includeChildren: true }, untilDate: null }, NOW);
+    const a = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
+    const b = await createWatch(db, { chatId: BOB, criteria: { ...CARDIO, includeChildren: true }, untilDate: null }, NOW);
     const expiring = await createWatch(db, { chatId: BOB, criteria: other(1), untilDate: "2026-12-01" }, NOW);
     net.telegram = () => tgError(429, "Too Many Requests: retry after 30", 30);
 
@@ -356,7 +356,7 @@ describe("Telegram 429", () => {
   });
 
   it("a second 429 after waiting also stops the run", async () => {
-    await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     net.telegram = () => tgError(429, "Too Many Requests: retry after 2", 2);
     const report = await run(NOW);
     expect(sleeps).toEqual([2000]);
@@ -395,7 +395,7 @@ describe("abuse protection", () => {
   });
 
   it("ignores an identical callback on the same message within 2 s, but always answers", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     await handle(callback(ALICE, `p:${id}`), NOW);
     await handle(callback(ALICE, `p:${id}`), NOW + 1_500);
     expect(net.method("editMessageText")).toHaveLength(1);
@@ -416,7 +416,7 @@ describe("abuse protection", () => {
   });
 
   it("answers the callback even when handling throws", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     await db.exec("DROP TABLE notified"); // deleting the watch now fails before any answer
     await expect(handle(callback(ALICE, `dy:${id}`), NOW)).rejects.toThrow();
     expect(net.method("answerCallbackQuery")).toHaveLength(1);
@@ -440,11 +440,11 @@ describe("honest expiry notice", () => {
   });
 
   it("tells how many free times were sent when there were some", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: "2026-12-05" }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: "2026-12-05" }, NOW);
     for (const a of ["1", "2", "3"]) await db.prepare("INSERT INTO notified (watch_id, appointment_id, notified_at) VALUES (?, ?, ?)").bind(id, a, NOW).run();
     await run(NOW);
     expect(net.messages[0].text).toBe(
-      "⌛ Stebėjimas baigėsi\nDermatovenerologas · Kauno klinikos\nIki 2026 m. gruodžio 5 d. pranešiau apie 3 laisvus laikus. Jei dar neužsiregistravote – galite stebėti toliau.",
+      "⌛ Stebėjimas baigėsi\nKardiologas · Kauno klinikos\nIki 2026 m. gruodžio 5 d. pranešiau apie 3 laisvus laikus. Jei dar neužsiregistravote – galite stebėti toliau.",
     );
   });
 });
@@ -454,7 +454,7 @@ describe("/dev/age", () => {
   const get = (path: string, devMode?: string) => worker.fetch!(new Request("https://x" + path) as any, { ...env, DEV_MODE: devMode }, ctx);
 
   it("sets until_date to yesterday in Vilnius so the next run expires the watch", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     const res = await get(`/dev/age?id=${id}`, "1");
     expect(res.status).toBe(200);
     const { until_date } = (await res.json()) as { until_date: string };
@@ -468,7 +468,7 @@ describe("/dev/age", () => {
   });
 
   it("does not exist unless DEV_MODE is '1'", async () => {
-    const id = await createWatch(db, { chatId: ALICE, criteria: DERMA, untilDate: null }, NOW);
+    const id = await createWatch(db, { chatId: ALICE, criteria: CARDIO, untilDate: null }, NOW);
     for (const mode of [undefined, "0", "true"]) expect((await get(`/dev/age?id=${id}`, mode)).status).toBe(404);
     expect(await row("SELECT until_date FROM watches WHERE id = ?", id)).toEqual({ until_date: null });
   });

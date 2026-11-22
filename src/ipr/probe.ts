@@ -3,7 +3,7 @@ import { IprClient, IprError, formatVilnius, type ClientOptions, type SummaryQue
 export const PROBE_QUERY: SummaryQuery = {
   municipalityId: 6,
   organizationId: 1000097423,
-  professionCode: 221210,
+  professionCode: 221221,
   paymentType: 0,
   referralNeedType: 0,
 };
