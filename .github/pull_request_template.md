@@ -12,5 +12,5 @@
 - [ ] Tests cover the change in behaviour
 - [ ] `npm run capacity` checked, if scheduling, the request budget or the search logic changed
 - [ ] User-facing Lithuanian copy follows the [copy rules](https://github.com/novio-studio/vizito-signalas/blob/main/CONTRIBUTING.md#lithuanian-ui-copy) (plain language, never "IPR")
-- [ ] Docs updated (README, `docs/`), if behaviour or configuration changed
+- [ ] Docs updated (README / README.lt / docs) where behaviour changed
 - [ ] No secrets or real personal data; commits follow Conventional Commits

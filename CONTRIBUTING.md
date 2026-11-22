@@ -76,6 +76,14 @@ wizard ([`src/bot/wizard.ts`](src/bot/wizard.ts)). When you write or change it:
 If you are not a native speaker, propose the change anyway and say so in the pull request; a maintainer will
 help with the wording.
 
+## Documentation
+
+Docs ship with the change. Any change in behaviour, commands, configuration or the data stored must update
+[README.md](README.md), [README.lt.md](README.lt.md) and [docs/](docs/) as needed **in the same pull
+request**. In particular, a change to what is stored, kept or logged must update
+[docs/privacy.md](docs/privacy.md), and user-visible changes must be reflected in the plain-language
+[README.lt.md](README.lt.md).
+
 ## Code style
 
 - TypeScript in strict mode; keep the Worker free of runtime dependencies.
