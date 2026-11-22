@@ -159,7 +159,8 @@ export async function deleteUserData(db: D1Database, chatId: number): Promise<vo
 export async function removeGoneUser(db: D1Database, chatId: number, reason: string, now: number, log: (line: string) => void): Promise<void> {
   await deleteUserData(db, chatId);
   await db.prepare(`INSERT INTO removed_users (removed_at, reason) VALUES (?1, ?2)`).bind(now, reason.slice(0, 200)).run();
-  log(JSON.stringify({ event: "user_removed", chat_id: chatId, reason: reason.slice(0, 200) }));
+  // No chat id in the log: the user is gone, only Telegram's reason is worth keeping.
+  log(JSON.stringify({ event: "user_removed", reason: reason.slice(0, 200) }));
 }
 
 /** Marks watches whose until_date (inclusive, Europe/Vilnius) is before `today` as expired. Returns how many. */

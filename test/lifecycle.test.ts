@@ -281,7 +281,11 @@ describe("gone chats", () => {
     expect(await count("SELECT COUNT(*) AS n FROM notified WHERE watch_id = ?", aliceWatch)).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM wizard_state")).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM removed_users")).toBe(1);
-    expect(logs.some((l) => l.includes('"event":"user_removed"'))).toBe(true);
+    const removedLog = logs.find((l) => l.includes('"event":"user_removed"'));
+    expect(removedLog).toBeDefined();
+    // Privacy: only Telegram's reason is logged, never the chat id.
+    expect(JSON.parse(removedLog!)).toEqual({ event: "user_removed", reason: expect.stringContaining(description) });
+    expect(removedLog).not.toContain(String(ALICE));
   });
 
   it("other 400 errors keep the user", async () => {

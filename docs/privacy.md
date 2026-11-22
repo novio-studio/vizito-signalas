@@ -76,12 +76,12 @@ retention period of the account's plan. The application logs:
 | Event                         | Contents                                                                                              |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `check_run`                   | Counts only: groups checked and deferred, requests, notifications, expired watches, duration.        |
-| `user_removed`                | The removed chat id and Telegram's reason.                                                            |
+| `user_removed`                | Only Telegram's reason (for example "Forbidden: bot was blocked by the user"); no chat id.            |
 | `bot_error`                   | Telegram's `update_id` and the error message, when handling an update failed.                         |
 | `telegram_flood_wait`         | Telegram's requested wait time.                                                                       |
 | `institutions_refreshed`, `institutions_refresh_failed`, `run_record_failed` | Counts or error messages; no personal data.                         |
 
-Message texts, search criteria and webhook bodies are not logged.
+Chat ids, message texts, search criteria and webhook bodies are not logged.
 
 ## Third parties
 
