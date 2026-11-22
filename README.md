@@ -8,10 +8,9 @@
 
 **Get a Telegram message when a free doctor's appointment appears in Lithuania's e.sveikata — free and open source.**
 
+[![CI](https://github.com/novio-studio/vizito-signalas/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/novio-studio/vizito-signalas/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-<!-- TODO(ci): add a tests badge once a GitHub Actions workflow exists, e.g.
-[![Tests](https://github.com/novio-studio/vizito-signalas/actions/workflows/test.yml/badge.svg)](https://github.com/novio-studio/vizito-signalas/actions/workflows/test.yml)
--->
+[![Release](https://img.shields.io/github/v/release/novio-studio/vizito-signalas?sort=semver)](https://github.com/novio-studio/vizito-signalas/releases)
 
 [**Try the bot**](https://t.me/VizitoSignalasBot) · [How it works](#how-it-works) · [Self-hosting](#self-hosting) · [🇱🇹 Lietuviškai](README.lt.md)
 

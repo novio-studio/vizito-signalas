@@ -37,7 +37,11 @@ prints only ok/error per step, exits non-zero on any error, and is safe to re-ru
 
 ## Updating
 
+Deploys are manual; GitHub has no Cloudflare credentials. After merging a release pull request (see
+[Releases](development.md#releases)), deploy the new tag:
+
 ```sh
+git checkout v<version> && npm ci
 npm run typecheck && npm test
 npx wrangler d1 migrations apply vizito-signalas --remote   # only if migrations/ changed — before deploying
 npx wrangler deploy

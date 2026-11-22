@@ -122,3 +122,41 @@ going back`. Keep each commit focused on one change.
 Maintainers push with `npm run push`, which authenticates git through the project's GitHub App
 ([`scripts/git-bot.mjs`](../scripts/git-bot.mjs)). Contributors use their own fork and a pull request as usual —
 see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push to `main` and every pull request,
+including pull requests from forks: on the current Node.js LTS it runs `npm ci`, `npm run typecheck` and
+`npm test`. It uses no secrets and only read access to the repository. A newer push to the same pull request
+cancels the run in progress. The capacity simulation does not run in CI; run it yourself when it applies.
+
+CI never deploys. There are no Cloudflare credentials in GitHub; deploys are manual (see [deploy.md](deploy.md)).
+
+[Dependabot](../.github/dependabot.yml) checks npm packages and GitHub Actions weekly. Minor and patch updates
+arrive as one grouped pull request per ecosystem (`chore(deps): …` and `ci(deps): …`); major updates come
+one by one.
+
+## Pull request titles
+
+Pull requests are squash-merged, and the pull request title becomes the commit message on `main`. The
+[PR title check](../.github/workflows/pr-title.yml) therefore requires a Conventional Commits title with one of
+these types: `feat`, `fix`, `docs`, `chore`, `test`, `refactor`, `perf`, `ci`, `build` — for example
+`fix(wizard): keep the page when going back`. Edit the title to fix a failing check; no new commit is needed.
+
+## Releases
+
+Releases are automated with [release-please](https://github.com/googleapis/release-please)
+([workflow](../.github/workflows/release-please.yml), [config](../release-please-config.json)):
+
+1. Every push to `main` updates an open **release pull request**, authored by `novio-bot[bot]`, that bumps the
+   version in `package.json` and adds the new entries to `CHANGELOG.md`.
+2. The version follows the commit types since the last release. Before 1.0.0, `feat` and breaking changes
+   bump the minor version (0.1.0 → 0.2.0) and `fix`/`perf` the patch version. The changelog lists Features,
+   Bug Fixes, Performance and Documentation; `chore`, `test`, `ci`, `build` and `refactor` are left out.
+3. Merging the release pull request creates the tag (`v0.2.0`, without a component name) and a GitHub Release
+   with the same notes.
+4. Releasing does not deploy. Deploy the tagged version manually afterwards as described in
+   [deploy.md](deploy.md).
+
+The current version is recorded in [`.release-please-manifest.json`](../.release-please-manifest.json); do not
+edit it or the `package.json` version by hand.

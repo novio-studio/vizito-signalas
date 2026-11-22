@@ -36,7 +36,12 @@ npm run typecheck && npm test
    budget or the search logic, also run `npm run capacity` and mention the result in the pull request.
 4. Open a pull request against `main` and fill in the template. Keep it small enough to review; link the issue
    it addresses.
-5. A maintainer reviews it. Please be patient — this is a volunteer project.
+5. CI runs the typecheck and tests on your pull request, and a check makes sure its **title** follows
+   Conventional Commits (see below).
+6. A maintainer reviews it. Please be patient — this is a volunteer project.
+7. Pull requests are **squash-merged**: the pull request title becomes the single commit message on `main`,
+   and it feeds the changelog and the next version number. Choose it with care, e.g.
+   `fix(check): keep the frontier when Telegram rejects a digest`.
 
 Never commit secrets, `.dev.vars`, `.env*` files or real personal data. Use fictional names and ids in tests and
 examples.
@@ -49,7 +54,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 <type>(<optional scope>): <summary in the imperative, lower case>
 ```
 
-Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`. Examples:
+Allowed types: `feat`, `fix`, `docs`, `chore`, `test`, `refactor`, `perf`, `ci`, `build`. Examples:
 
 ```text
 feat(wizard): offer "per 6 mėnesius" as an until date
