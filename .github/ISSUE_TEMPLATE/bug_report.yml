@@ -1,0 +1,51 @@
+name: Bug report / Klaida
+description: Something does not work as expected. / Kažkas veikia ne taip, kaip turėtų.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting! You may write in English or Lithuanian.
+        Ačiū, kad pranešate! Galite rašyti lietuviškai arba angliškai.
+
+        **Do not include personal data** — no names, personal codes, phone numbers or screenshots that show them.
+        **Nenurodykite asmens duomenų** – vardų, asmens kodų, telefono numerių ar juos rodančių ekrano nuotraukų.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened? / Kas nutiko?
+      description: What did you do, and what did the bot do? / Ką darėte ir ką atsakė botas?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect? / Ko tikėjotės?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Kaip pakartoti
+      placeholder: |
+        1. ➕ Naujas stebėjimas
+        2. …
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where? / Kur?
+      options:
+        - Official bot (@VizitoSignalasBot) / Oficialus botas
+        - My own instance (self-hosted) / Mano paleista kopija
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: When, approximately? / Kada, apytiksliai?
+      placeholder: 2026-11-22 14:30
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else? / Kita informacija
+      description: Logs (without secrets), device, Telegram app version. / Žurnalai (be slaptažodžių), įrenginys, Telegram versija.

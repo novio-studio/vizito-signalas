@@ -1,0 +1,33 @@
+name: Feature request / Pasiūlymas
+description: An idea that would make the bot more useful. / Idėja, kaip botą padaryti naudingesnį.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You may write in English or Lithuanian. Check the [roadmap](https://github.com/novio-studio/vizito-signalas#roadmap) first.
+        Galite rašyti lietuviškai arba angliškai.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve? / Kokią problemą tai išspręstų?
+      description: Who needs it and why? / Kam ir kodėl to reikia?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea / Jūsų idėja
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered / Kitos galimybės
+  - type: checkboxes
+    id: polite
+    attributes:
+      label: Load on e.sveikata / Apkrova e.sveikata
+      options:
+        - label: I understand the bot must keep its requests to e.sveikata small. / Suprantu, kad botas turi siųsti nedaug užklausų į e.sveikata.
+          required: true
