@@ -1,6 +1,29 @@
 {
   "name": "vizito-signalas",
   "private": true,
+  "description": "Telegram bot that notifies you when a free doctor's appointment appears in Lithuania's e.sveikata. Cloudflare Workers + D1.",
+  "keywords": [
+    "telegram-bot",
+    "e-sveikata",
+    "esveikata",
+    "lithuania",
+    "healthcare",
+    "appointments",
+    "doctor-appointment",
+    "notifications",
+    "cloudflare-workers",
+    "cloudflare-d1"
+  ],
+  "license": "MIT",
+  "author": "Novio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/novio-studio/vizito-signalas.git"
+  },
+  "homepage": "https://github.com/novio-studio/vizito-signalas#readme",
+  "bugs": {
+    "url": "https://github.com/novio-studio/vizito-signalas/issues"
+  },
   "type": "module",
   "scripts": {
     "push": "node scripts/git-bot.mjs push -u origin main",
