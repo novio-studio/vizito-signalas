@@ -12,7 +12,7 @@ repository; whoever runs an instance is responsible for running it as described.
 - Expired watches are deleted **30 days** after they end.
 - **`/delete`** removes everything at once. If you **block the bot**, your data is removed automatically the
   next time the bot tries to message you.
-- Nothing is sold, shared or used for anything other than sending you notifications.
+- Your data is stored on Cloudflare, used only to send notifications, and never sold or shared.
 
 ## What is stored, table by table
 

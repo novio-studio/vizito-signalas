@@ -57,7 +57,8 @@ atsiranda tinkamas laisvas laikas.
 
 - Botas žino tik jūsų Telegram pokalbio numerį ir tai, ko ieškote (gydytoją ar specialybę, vietą ir datą).
 - Botas **nežino** jūsų vardo, asmens kodo ir nemato jūsų e.sveikata duomenų.
-- Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.
+- Duomenys laikomi Cloudflare serveriuose, naudojami tik pranešimams siųsti ir niekam neparduodami ar
+  neperduodami.
 - Pasibaigę stebėjimai ištrinami po 30 dienų.
 - Norėdami ištrinti viską, parašykite botui **/delete**. Jei užblokuosite botą, jūsų duomenys taip pat bus
   ištrinti.

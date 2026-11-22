@@ -171,7 +171,7 @@ the webhook, the `/dev/*` helpers and the capacity simulation are described in
 ## Privacy
 
 The bot stores your Telegram chat id and what your watches look for — no names, personal codes or e.sveikata
-data. Expired watches are deleted 30 days after they end, `/delete` removes everything at once, and people who
+data. It is stored on Cloudflare, used only to send notifications, and never sold or shared. Expired watches are deleted 30 days after they end, `/delete` removes everything at once, and people who
 block the bot are removed automatically. Exactly what is stored, for how long, and what is logged:
 [docs/privacy.md](docs/privacy.md).
 
