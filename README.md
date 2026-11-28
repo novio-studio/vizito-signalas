@@ -14,6 +14,8 @@
 
 [**Try the bot**](https://t.me/VizitoSignalasBot) · [How it works](#how-it-works) · [Self-hosting](#self-hosting) · [🇱🇹 Lietuviškai](README.lt.md)
 
+<p align="center"><img src="docs/images/demo.gif" width="320" alt="Creating a watch in the Telegram bot and receiving a notification about free appointment slots"></p>
+
 </div>
 
 ---

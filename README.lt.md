@@ -10,6 +10,8 @@
 
 [**Atidaryti botą**](https://t.me/VizitoSignalasBot) · [🇬🇧 English](README.md)
 
+<p align="center"><img src="docs/images/demo.gif" width="320" alt="Stebėjimo kūrimas Telegram bote ir pranešimas apie laisvus vizitų laikus"></p>
+
 </div>
 
 ---
