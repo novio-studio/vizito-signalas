@@ -1,0 +1,41 @@
+---
+import { support } from "../config";
+---
+
+<section id="paremti" aria-labelledby="paremti-title" class="bg-brand-50">
+  <div class="mx-auto max-w-6xl px-4 py-16 text-center sm:px-6 lg:py-24">
+    <h2
+      id="paremti-title"
+      class="text-[2rem] leading-[1.2] font-bold tracking-tight text-brand-900 sm:text-[2.5rem]"
+    >
+      Paremti
+    </h2>
+    <p class="mx-auto mt-4 max-w-2xl text-ink-muted sm:text-[1.25rem]">
+      Botas nemokamas ir išlaikomas iš paramos – ji padengia serverio ir domeno išlaidas.
+    </p>
+    <div class="mt-8 flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
+      {
+        support.kofi && (
+          <a
+            href={support.kofi}
+            rel="noopener"
+            class="inline-flex w-full items-center justify-center rounded-full bg-accent px-7 py-3.5 font-semibold text-on-accent shadow-sm transition hover:brightness-95 sm:w-auto"
+          >
+            Paremti per Ko-fi
+          </a>
+        )
+      }
+      {
+        support.githubSponsors && (
+          <a
+            href={support.githubSponsors}
+            rel="noopener"
+            class="inline-flex w-full items-center justify-center rounded-full border-2 border-brand-700 px-7 py-3 font-semibold text-brand-700 transition hover:bg-white sm:w-auto"
+          >
+            GitHub Sponsors
+          </a>
+        )
+      }
+    </div>
+  </div>
+</section>

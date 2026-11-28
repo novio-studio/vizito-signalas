@@ -1,11 +1,11 @@
 ---
-import { TELEGRAM_URL } from "../config";
+import { TELEGRAM_URL, hasSupport } from "../config";
 
 const links = [
   { href: "#kaip-veikia", label: "Kaip veikia" },
   { href: "#duk", label: "DUK" },
   { href: "#privatumas", label: "Privatumas" },
-  { href: "#paremti", label: "Paremti" },
+  ...(hasSupport ? [{ href: "#paremti", label: "Paremti" }] : []),
 ];
 ---
 

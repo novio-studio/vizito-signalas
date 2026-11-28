@@ -6,6 +6,13 @@ import Why from "../components/Why.astro";
 import HowItWorks from "../components/HowItWorks.astro";
 import Options from "../components/Options.astro";
 import Notifications from "../components/Notifications.astro";
+import Privacy from "../components/Privacy.astro";
+import Faq from "../components/Faq.astro";
+import OpenSource from "../components/OpenSource.astro";
+import Support from "../components/Support.astro";
+import FinalCta from "../components/FinalCta.astro";
+import Footer from "../components/Footer.astro";
+import { hasSupport, repoPublic } from "../config";
 ---
 
 <Base>
@@ -17,5 +24,11 @@ import Notifications from "../components/Notifications.astro";
     <HowItWorks />
     <Options />
     <Notifications />
+    <Privacy />
+    <Faq />
+    {repoPublic && <OpenSource />}
+    {hasSupport && <Support />}
+    <FinalCta />
   </main>
+  <Footer />
 </Base>

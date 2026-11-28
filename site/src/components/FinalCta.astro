@@ -1,0 +1,29 @@
+---
+import { TELEGRAM_URL } from "../config";
+---
+
+<section
+  aria-labelledby="pradekite-title"
+  class="bg-brand-900 text-white [&_:focus-visible]:outline-white"
+>
+  <div class="mx-auto max-w-6xl px-4 py-16 text-center sm:px-6 lg:py-24">
+    <h2
+      id="pradekite-title"
+      class="text-[2rem] leading-[1.2] font-bold tracking-tight sm:text-[2.5rem]"
+    >
+      Pradėkite per minutę
+    </h2>
+    <p class="mx-auto mt-4 max-w-2xl text-white/90 sm:text-[1.25rem]">
+      Atidarykite botą Telegram ir paspauskite „Start“.
+    </p>
+    <div class="mt-8">
+      <a
+        href={TELEGRAM_URL}
+        rel="noopener"
+        class="inline-flex w-full items-center justify-center rounded-full bg-accent px-7 py-3.5 font-semibold text-on-accent shadow-sm transition hover:brightness-95 sm:w-auto"
+      >
+        Atidaryti Telegram
+      </a>
+    </div>
+  </div>
+</section>
