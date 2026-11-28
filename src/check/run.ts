@@ -50,6 +50,11 @@ export interface RunOptions {
   log?: (line: string) => void;
   /** Waits out Telegram's retry_after; injectable for tests. */
   sleep?: Sleep;
+  /**
+   * DEV_MODE demo only: check just these active watches, right away (ignoring the due rule and backoff).
+   * Expiry handling and admin alerts are skipped.
+   */
+  onlyWatchIds?: number[];
 }
 
 export interface RunReport {
@@ -137,16 +142,20 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     return finish();
   }
 
+  const only = options.onlyWatchIds ? new Set(options.onlyWatchIds) : null;
   try {
-    // Expire first so expired watches are neither checked nor counted; then tell their owners.
-    const expired = await expireWatches(db, vilniusDate(now), now);
-    if (expired) report.expired = expired;
-    await pruneExpired(db, now);
-    await sendExpiryNotices(db, notifier);
+    if (!only) {
+      // Expire first so expired watches are neither checked nor counted; then tell their owners.
+      const expired = await expireWatches(db, vilniusDate(now), now);
+      if (expired) report.expired = expired;
+      await pruneExpired(db, now);
+      await sendExpiryNotices(db, notifier);
+    }
 
-    const groups = await loadGroups(db);
+    const groups = await loadGroups(db, only);
     // DEV_MODE outage simulation: no real request is made, every IPR call fails as HTTP 503.
     const simulation = await simulationMode(env);
+    if (only) simulation.force = true;
     const client = new IprClient({ fetch: simulation.failing ? failingFetch : budget.fetch });
     const outage: OutageTally = { succeeded: 0, failed: 0, lastError: null };
     let stopped = notifier.stopped;
@@ -230,6 +239,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     await db.prepare(`DELETE FROM summary_groups WHERE query_key NOT IN (SELECT query_key FROM watches WHERE status = 'active')`).run();
     const oldest = await oldestGroupAge(db, now);
     if (oldest !== null) report.oldestAgeMs = oldest;
+    if (only) return await finish();
     const alertNotifier = new Notifier(db, alertBudget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep);
     await outageAlert(db, env, alertNotifier, outage, now);
     await staleAlert(db, env, alertNotifier, oldest, report.groupsDeferred);
@@ -399,7 +409,7 @@ async function releaseLock(db: D1Database, now: number): Promise<void> {
   await db.prepare(`DELETE FROM settings WHERE key = 'check_lock' AND value = ?1`).bind(String(now)).run();
 }
 
-async function loadGroups(db: D1Database): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
+async function loadGroups(db: D1Database, only: Set<number> | null = null): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
   const watchRows = await db
     .prepare(
       `SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at, last_checked_at, last_status FROM watches WHERE status = 'active' ORDER BY id`,
@@ -420,6 +430,7 @@ async function loadGroups(db: D1Database): Promise<{ key: string; watches: Watch
   const runs = new Map(runRows.results.map((r) => [r.query_key, r]));
   const byKey = new Map<string, WatchRow[]>();
   for (const row of watchRows.results) {
+    if (only && !only.has(row.id)) continue;
     let criteria: WatchCriteria;
     try {
       criteria = JSON.parse(row.criteria_json) as WatchCriteria;

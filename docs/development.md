@@ -75,9 +75,21 @@ Available only when `DEV_MODE=1`; all are `GET` and answer JSON. In production t
 | `/dev/unseed?id=N`                     | Deletes watch `N` and its `notified` rows.                                                                          |
 | `/dev/age?id=N`                        | Sets watch `N`'s until date to yesterday, so the next run expires it and sends the expiry notice.                  |
 | `/dev/simulate-ipr-failure?on=1`       | Every e.sveikata request fails as HTTP 503 (no real request is made) and every group is checked each run, so alerts can be tested quickly. `on=0` turns it off; the next run then checks every group once. |
+| `/dev/demo?chat=ID`                    | Replaces chat `ID`'s demo watches with three built from live e.sveikata reference data (Vilnius dermatovenerologist, Kaunas ENT for a child, ophthalmologist at one Vilnius institution), then checks just those right away and sends real digests to the chat. Answers with the watch ids and whether each found slots. |
+| `/dev/demo-clear?chat=ID`              | Deletes only chat `ID`'s demo watches and their `notified` rows.                                                    |
 | `/probe`                               | Runs one fixed summary query against the public API and returns the groups found.                                  |
 
 `npm run probe` runs the same probe from the command line.
+
+### Taking screenshots
+
+Take README screenshots in the **test bot** chat only, never with real users' searches.
+
+1. `curl "http://localhost:8787/dev/demo?chat=<your chat id>"` — creates the demo watches; real notifications
+   with live appointment times arrive in the chat.
+2. For the "watch ended" screen: `curl "http://localhost:8787/dev/age?id=N"` with a demo watch id, then
+   `curl "http://localhost:8787/__scheduled"`.
+3. Afterwards: `curl "http://localhost:8787/dev/demo-clear?chat=<your chat id>"`.
 
 ## Tests
 

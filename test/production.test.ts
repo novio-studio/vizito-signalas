@@ -4,7 +4,7 @@ import worker from "../src/index";
 import type { Env } from "../src/env";
 import { createTestDb } from "./d1";
 
-const DEV_ROUTES = ["/dev/setup-webhook?url=https://x.test", "/dev/seed", "/dev/unseed?id=1", "/dev/age?id=1", "/dev/simulate-ipr-failure?on=1", "/dev/", "/dev/unknown", "/probe"];
+const DEV_ROUTES = ["/dev/setup-webhook?url=https://x.test", "/dev/seed", "/dev/unseed?id=1", "/dev/age?id=1", "/dev/simulate-ipr-failure?on=1", "/dev/demo?chat=1", "/dev/demo-clear?chat=1","/dev/", "/dev/unknown", "/probe"];
 
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
 

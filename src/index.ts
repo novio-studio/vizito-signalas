@@ -1,8 +1,11 @@
 import { handleWebhook, setupWebhook, WEBHOOK_PATH } from "./bot/webhook";
 import { runChecks } from "./check/run";
+import { WatchLimitError } from "./db/watches";
+import { clearDemo, createDemo, DemoError } from "./dev/demo";
 import { ageWatch, seed, unseed } from "./dev/seed";
 import { setSimulatedFailure } from "./dev/simulate";
 import type { Env } from "./env";
+import { IprError } from "./ipr/client";
 import { runProbe } from "./ipr/probe";
 import { maybeRefreshInstitutions } from "./ipr/refresh";
 
@@ -33,6 +36,20 @@ export default {
       if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
       const untilDate = await ageWatch(env.DB, id);
       return Response.json(untilDate ? { id, until_date: untilDate } : { id, error: "no active or paused watch with this id" }, { status: untilDate ? 200 : 404 });
+    }
+    if (env.DEV_MODE === "1" && request.method === "GET" && (url.pathname === "/dev/demo" || url.pathname === "/dev/demo-clear")) {
+      const text = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body, null, 2) + "\n", { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+      const chat = Number(url.searchParams.get("chat"));
+      if (!Number.isSafeInteger(chat) || chat === 0) return text({ error: "chat must be a Telegram chat id" }, 400);
+      if (url.pathname === "/dev/demo-clear") return text({ chat, deleted: await clearDemo(env.DB, chat) });
+      try {
+        return text(await createDemo(env, chat));
+      } catch (error) {
+        if (error instanceof WatchLimitError) return text({ error: "this chat already has the maximum active watches; pause or delete some first" }, 409);
+        if (error instanceof DemoError || error instanceof IprError) return text({ error: error.message }, 502);
+        throw error;
+      }
     }
     if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/simulate-ipr-failure") {
       const on = url.searchParams.get("on");
