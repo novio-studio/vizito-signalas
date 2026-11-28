@@ -25,20 +25,22 @@ atsiranda tinkamas laisvas laikas.
 
 ## Ekrano nuotraukos
 
-<p>
-  <img src="docs/images/screenshots/01-start.png" alt="Boto pasisveikinimas ir pagrindinis meniu: Naujas stebėjimas, Mano stebėjimai, Pagalba" width="220">
-  <img src="docs/images/screenshots/03-institution.png" alt="4 žingsnis: gydymo įstaigos pasirinkimas, prie kiekvienos – artimiausias laisvas laikas" width="220">
-  <img src="docs/images/screenshots/06-notification.png" alt="Pranešimas apie naujus laisvus laikus su mygtukais „Registruotis“, atveriančiais e.sveikata" width="220">
-  <img src="docs/images/screenshots/07-my-watches.png" alt="Mano stebėjimai: kiekvienas stebėjimas su data, būsena ir mygtukais „Pristabdyti“ bei „Ištrinti“" width="220">
+<p align="center">
+  <img src="docs/images/screenshots/01-start.png" alt="Boto pasisveikinimas ir pagrindinis meniu: Naujas stebėjimas, Mano stebėjimai, Pagalba" width="49%"> <img src="docs/images/screenshots/03-institution.png" alt="4 žingsnis: gydymo įstaigos pasirinkimas, prie kiekvienos – artimiausias laisvas laikas" width="49%">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/06-notification.png" alt="Pranešimas apie naujus laisvus laikus su mygtukais „Registruotis“, atveriančiais e.sveikata" width="49%"> <img src="docs/images/screenshots/07-my-watches.png" alt="Mano stebėjimai: kiekvienas stebėjimas su data, būsena ir mygtukais „Pristabdyti“ bei „Ištrinti“" width="49%">
 </p>
 
 <details>
 <summary>Daugiau ekrano nuotraukų</summary>
-<p>
-  <img src="docs/images/screenshots/02-specialty.png" alt="2 žingsnis: gydytojo specialybės pasirinkimas iš populiarių arba paieška" width="220">
-  <img src="docs/images/screenshots/04-confirm.png" alt="Patvirtinimo žingsnis: kam, gydytojas, vieta, įstaiga, paslauga ir data" width="220">
-  <img src="docs/images/screenshots/05-watching.png" alt="Patvirtinimas, kad stebėjimas pradėtas, su artimiausiu dabartiniu laisvu laiku" width="220">
-  <img src="docs/images/screenshots/08-expired.png" alt="Žinutė, kad stebėjimas baigėsi, kiek laisvų laikų pranešta, ir mygtukai „Stebėti dar mėnesį“ bei „Naujas stebėjimas“" width="220">
+<p align="center">
+  <img src="docs/images/screenshots/02-specialty.png" alt="2 žingsnis: gydytojo specialybės pasirinkimas iš populiarių arba paieška" width="49%"> <img src="docs/images/screenshots/04-confirm.png" alt="Patvirtinimo žingsnis: kam, gydytojas, vieta, įstaiga, paslauga ir data" width="49%">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/05-watching.png" alt="Patvirtinimas, kad stebėjimas pradėtas, su artimiausiu dabartiniu laisvu laiku" width="49%"> <img src="docs/images/screenshots/08-expired.png" alt="Žinutė, kad stebėjimas baigėsi, kiek laisvų laikų pranešta, ir mygtukai „Stebėti dar mėnesį“ bei „Naujas stebėjimas“" width="49%">
 </p>
 </details>
 
