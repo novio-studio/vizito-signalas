@@ -1,8 +1,6 @@
 <div align="center">
 
-<!-- TODO(image): add the bot avatar as docs/assets/logo.png, then use:
-<img src="docs/assets/logo.png" alt="Vizito signalas logo" width="120" height="120">
--->
+<p align="center"><img src="docs/images/brand/logo.svg" width="96" height="96" alt="Vizito signalas logo"></p>
 
 # Vizito signalas
 

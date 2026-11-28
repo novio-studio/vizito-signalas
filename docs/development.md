@@ -91,6 +91,8 @@ Take README screenshots in the **test bot** chat only, never with real users' se
    `curl "http://localhost:8787/__scheduled"`.
 3. Afterwards: `curl "http://localhost:8787/dev/demo-clear?chat=<your chat id>"`.
 
+Brand assets live in `docs/images/brand/`; `social-preview.png` is uploaded manually in the repository settings.
+
 ## Tests
 
 ```sh

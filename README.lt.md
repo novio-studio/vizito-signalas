@@ -1,8 +1,6 @@
 <div align="center">
 
-<!-- TODO(image): boto logotipas docs/assets/logo.png:
-<img src="docs/assets/logo.png" alt="Vizito signalas logotipas" width="120" height="120">
--->
+<p align="center"><img src="docs/images/brand/logo.svg" width="96" height="96" alt="Vizito signalas logotipas"></p>
 
 # Vizito signalas
 

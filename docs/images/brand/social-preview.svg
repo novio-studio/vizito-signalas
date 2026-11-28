@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+<defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1489A8"/>
+      <stop offset="1" stop-color="#0A4A63"/>
+    </linearGradient>
+    <mask id="cut">
+      <rect width="640" height="640" fill="#fff"/>
+      <circle cx="440" cy="206" r="102" fill="#000"/>
+    </mask>
+  
+<linearGradient id="page" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0E6E8A"/><stop offset="1" stop-color="#083B50"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#021C27" flood-opacity="0.45"/></filter>
+</defs>
+<rect width="1280" height="640" fill="url(#page)"/>
+<g transform="translate(110 150) scale(0.53125)" filter="url(#sh)">
+  <rect width="640" height="640" rx="128" fill="url(#bg)"/>
+  <g fill="#fff" mask="url(#cut)">
+    <circle cx="300" cy="157" r="23"/>
+    <path d="M150 478H450Q466 478 462 464C430 446 418 420 418 390V300C418 228 368 180 300 180C232 180 182 228 182 300V390C182 420 170 446 138 464Q134 478 150 478Z"/>
+    <path d="M256 494A44 44 0 0 0 344 494Z"/>
+  </g>
+  <circle cx="440" cy="206" r="82" fill="#F4A428"/>
+  <path d="M403 211L428 236L480 184" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+
+</g>
+<g font-family="Inter" fill="#fff">
+<text x="530" y="275" font-size="82" font-weight="700" letter-spacing="-1.5">Vizito signalas</text>
+<text x="532" y="345" font-size="34" font-weight="400" fill="#D7EEF5">Telegram žinute praneša, kai pas gydytoją</text>
+<text x="532" y="392" font-size="34" font-weight="400" fill="#D7EEF5">atsiranda laisvas vizitas</text>
+<g font-size="26" font-weight="600"><rect x="532" y="440" width="205" height="50" rx="25" fill="#F4A428"/><text x="634" y="474" text-anchor="middle" fill="#0A3A4E">Nemokamas</text><rect x="753.703125" y="441" width="292" height="48" rx="24" fill="none" stroke="#9FD3E2" stroke-width="2"/><text x="900" y="474" text-anchor="middle">Atviras kodas (MIT)</text></g></g>
+</svg>
