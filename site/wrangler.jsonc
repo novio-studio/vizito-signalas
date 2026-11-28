@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vizito-signalas-site",
+  "compatibility_date": "2026-11-20",
+  // Static site only: no Worker script, Cloudflare serves ./dist directly.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  "workers_dev": false,
+  "preview_urls": false
+  // No routes yet; the custom domain is added before launch.
+}

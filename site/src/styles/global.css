@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+/* Arial scaled to Inter's metrics, so swapping in Inter causes no layout shift. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 107.12%;
+  ascent-override: 90.44%;
+  descent-override: 22.52%;
+  line-gap-override: 0%;
+}
+
+@theme {
+  --color-brand-900: #0a4a63;
+  --color-brand-700: #0e6e8a;
+  --color-brand-500: #1489a8; /* decoration only, not for text */
+  --color-brand-50: #f2f8fa;
+  --color-accent: #f4a428;
+  --color-on-accent: #0a3a4e;
+  --color-ink: #0f2430;
+  --color-ink-muted: #4a6572;
+
+  --font-sans: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+
+  /* 18px body text on every screen size. */
+  --text-base: 1.125rem;
+  --text-base--line-height: 1.6;
+
+  --radius-card: 1.25rem;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    @apply bg-white font-sans text-base text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-brand-700);
+    outline-offset: 3px;
+  }
+}

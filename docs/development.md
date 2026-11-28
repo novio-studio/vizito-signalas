@@ -120,6 +120,12 @@ Add `migrations/NNNN_name.sql` and apply it locally with
 `npx wrangler d1 migrations apply vizito-signalas --local`. Migrations must stay backward compatible with the
 running Worker, because in production they are applied before the deploy (see [deploy.md](deploy.md)).
 
+## Website
+
+The project website lives in [`site/`](../site/), a separate Astro package with its own `package.json`. See
+[site/README.md](../site/README.md) for development, build and deploy. CI also runs `npm ci` and `npm run build`
+there (job "Website build").
+
 ## Code and copy conventions
 
 - TypeScript, strict; no runtime dependencies.

@@ -1,0 +1,71 @@
+---
+import { TELEGRAM_URL } from "../config";
+---
+
+<section class="mx-auto max-w-6xl px-4 pt-12 pb-20 sm:px-6 lg:pt-20 lg:pb-28">
+  <div class="grid items-center gap-14 lg:grid-cols-[1fr_auto] lg:gap-20">
+    <div class="max-w-2xl">
+      <h1
+        class="text-[2.25rem] leading-[1.15] font-bold tracking-tight text-brand-900 sm:text-5xl lg:text-[3.5rem]"
+      >
+        Laisvas vizitas pas gydytoją – sužinokite, kai tik jis atsiranda
+      </h1>
+      <p class="mt-6 max-w-xl text-ink-muted sm:text-[1.25rem]">
+        Nemokamas Telegram botas reguliariai tikrina e.sveikata ir parašo jums, kai pas pasirinktą
+        gydytoją atsiranda laisvas laikas. Užsiregistruojate patys – kaip įprasta.
+      </p>
+
+      <div class="mt-9 flex flex-wrap gap-3">
+        <a
+          href={TELEGRAM_URL}
+          class="inline-flex items-center justify-center rounded-full bg-accent px-7 py-3.5 font-semibold text-on-accent shadow-sm transition hover:brightness-95"
+        >
+          Atidaryti Telegram
+        </a>
+        <a
+          href="#kaip-veikia"
+          class="inline-flex items-center justify-center rounded-full border-2 border-brand-700 px-7 py-3 font-semibold text-brand-700 transition hover:bg-brand-50"
+        >
+          Kaip tai veikia
+        </a>
+      </div>
+
+      <p class="mt-5 text-[1rem] text-ink-muted">
+        Nemokamai · Reikia tik Telegram · Atviras kodas
+      </p>
+    </div>
+
+    <div class="mx-auto w-full max-w-[300px] lg:max-w-[340px]">
+      <div class="rounded-[2.75rem] bg-brand-900 p-3 shadow-2xl shadow-brand-900/25">
+        <div class="relative overflow-hidden rounded-[2.1rem] bg-white">
+          <span
+            aria-hidden="true"
+            class="absolute top-2.5 left-1/2 z-10 h-1.5 w-16 -translate-x-1/2 rounded-full bg-brand-900/80"
+          ></span>
+          <video
+            id="demo-video"
+            class="block h-auto w-full"
+            src="/demo.mp4"
+            poster="/demo-poster.webp"
+            width="426"
+            height="532"
+            autoplay
+            muted
+            loop
+            playsinline
+            preload="metadata"
+            aria-label="Vaizdo įrašas be garso: Telegram pokalbyje Vizito signalas atsiunčia žinutę su laisvais vizito laikais pas pasirinktą gydytoją."
+          ></video>
+          <script is:inline>
+            if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+              var v = document.getElementById("demo-video");
+              v.autoplay = false;
+              v.pause();
+              v.controls = true;
+            }
+          </script>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
