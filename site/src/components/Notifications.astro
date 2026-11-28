@@ -1,0 +1,86 @@
+---
+// Check icon from Tabler Icons (MIT, https://tabler.io/icons).
+const points = [
+  "Vienoje žinutėje – iki 5 artimiausių naujų laikų, sugrupuotų pagal dieną.",
+  "Prie kiekvieno laiko – mygtukas „Registruotis“, kuris atveria jį e.sveikata.",
+  "Pažymima, jei reikia siuntimo ar vizitas mokamas.",
+  "Vėliau botas rašo tik tada, kai atsiranda ankstesnis laikas. Tas pats laikas du kartus nesiunčiamas.",
+  "Pasibaigus terminui gausite trumpą santrauką ir mygtuką „Stebėti dar mėnesį“.",
+];
+
+const shots = [
+  {
+    src: "/shots/shot-notification.webp",
+    width: 711,
+    height: 889,
+    alt: "Pranešimas apie laisvus laikus su mygtukais „Registruotis“",
+  },
+  {
+    src: "/shots/shot-my-watches.webp",
+    width: 710,
+    height: 889,
+    alt: "Stebėjimų sąrašas su mygtukais „Pristabdyti“ ir „Ištrinti“",
+  },
+];
+---
+
+<section id="pranesimai" aria-labelledby="pranesimai-title" class="bg-brand-50">
+  <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
+    <h2
+      id="pranesimai-title"
+      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-brand-900 sm:text-[2.5rem]"
+    >
+      Kaip atrodo pranešimai
+    </h2>
+
+    <div class="mt-10 grid items-center gap-12 lg:mt-14 lg:grid-cols-2 lg:gap-16">
+      <ul role="list" class="mx-auto max-w-xl list-none space-y-5 lg:mx-0">
+        {
+          points.map((point) => (
+            <li class="flex gap-3">
+              <svg
+                class="mt-1 size-6 shrink-0 text-brand-700"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M5 12l5 5l10 -10" />
+              </svg>
+              <span>{point}</span>
+            </li>
+          ))
+        }
+      </ul>
+
+      <figure class="@container mx-auto w-full max-w-xl lg:max-w-none">
+        <div class="grid gap-4 @min-[336px]:grid-cols-2">
+          {
+            shots.map((shot) => (
+              <div class="overflow-hidden rounded-[24px] border border-brand-500/20 bg-white shadow-xl shadow-brand-900/10">
+                <img
+                  class="block h-auto w-full"
+                  src={shot.src}
+                  width={shot.width}
+                  height={shot.height}
+                  alt={shot.alt}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+            ))
+          }
+        </div>
+        <figcaption class="mt-4 text-center text-[0.875rem] leading-[1.5] text-ink-muted">
+          Ekrano nuotraukos iš bandomosios versijos. Laikai – tikri e.sveikata duomenys nuotraukos
+          metu, gydytojų vardai paslėpti.
+        </figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
