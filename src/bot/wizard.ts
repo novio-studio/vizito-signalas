@@ -2,7 +2,7 @@ import { isChildrenService, isGeneralService, shortServiceName, summaryQuery, ty
 import { escapeHtml, shortDay, shortOrganization } from "../check/digest";
 import { addMonths, vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
 import { canActivateMore, createWatch, findDuplicateWatch, WatchLimitError } from "../db/watches";
-import { IprClient, IprError } from "../ipr/client";
+import { IprClient, IprError, type SummaryGroup } from "../ipr/client";
 import {
   getInstitution,
   getMunicipalities,
@@ -117,6 +117,11 @@ export function popularFor(child: boolean | undefined): Specialty[] {
   return POPULAR_SPECIALTIES.map((s) => (child && s.child ? s.child : s));
 }
 
+/** The specialty label of a popular button for this person, if the code is one. */
+export function popularSpecialtyLabel(code: number, child: boolean | undefined): string | undefined {
+  return popularFor(child).find((s) => s.code === code)?.label;
+}
+
 const isChildrenProfession = (friendlyName: string) => /^vaikų(\s|$)/iu.test(friendlyName);
 
 export const POPULAR_MUNICIPALITIES: { text: string; id: number }[] = [
@@ -128,13 +133,18 @@ export const POPULAR_MUNICIPALITIES: { text: string; id: number }[] = [
   { text: "Alytaus m.", id: 2 },
 ];
 
-type Org = [id: number, name: string, earliest: number, street?: string];
+/** The municipality name of a popular button, if the id is one. */
+export function popularMunicipalityName(id: number): string | undefined {
+  return POPULAR_MUNICIPALITIES.find((m) => m.id === id)?.text;
+}
+
+export type Org = [id: number, name: string, earliest: number, street?: string];
 /** One summary group (institution × service), children's filter applied. */
-type Group = [orgId: number, serviceId: number | string, serviceName: string, earliest: number, referral: 0 | 1, paid: 0 | 1];
+export type Group = [orgId: number, serviceId: number | string, serviceName: string, earliest: number, referral: 0 | 1, paid: 0 | 1];
 /** One "Kokios paslaugos reikia?" choice: service ids, button label, tags, earliest, general consultation. */
 type ServiceOption = [ids: (number | string)[], label: string, referral: 0 | 1, paid: 0 | 1, earliest: number, general: 0 | 1];
 
-interface WizardData {
+export interface WizardData {
   child?: boolean;
   professionCode?: number;
   specialtyLabel?: string;
@@ -691,6 +701,21 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
   return true;
 }
 
+/** Step 4's institutions (earliest first) and summary groups from one summary call, children's filter applied. */
+export function institutionsFromSummary(body: SummaryGroup[], child: boolean | undefined): { orgs: Org[]; groups: Group[] } {
+  const groups: Group[] = [];
+  const byOrg = new Map<number, Org>();
+  for (const g of body) {
+    if (!child && isChildrenService(g.healthcareServiceName)) continue;
+    const id = Number(g.organizationId);
+    if (!Number.isSafeInteger(id)) continue;
+    groups.push([id, g.healthcareServiceId, String(g.healthcareServiceName), g.earliestTime, g.referralNeed?.type === "T" ? 1 : 0, g.fundType?.type === "M" ? 1 : 0]);
+    const prev = byOrg.get(id);
+    if (!prev || g.earliestTime < prev[2]) byOrg.set(id, [id, String(g.organizationName ?? prev?.[1] ?? id), g.earliestTime]);
+  }
+  return { orgs: [...byOrg.values()].sort((a, b) => a[2] - b[2]), groups };
+}
+
 /** Loads the institutions with free times for the chosen specialty and municipality (one summary call). */
 async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
   data.page = 0;
@@ -702,17 +727,8 @@ async function loadInstitutions(w: WizardCtx, data: WizardData): Promise<void> {
     const { body } = await new IprClient({ fetch: w.fetch }).searchSummary(
       summaryQuery({ municipalityId: data.municipalityId!, professionCode: data.professionCode! }),
     );
-    const byOrg = new Map<number, Org>();
-    for (const g of body) {
-      if (!data.child && isChildrenService(g.healthcareServiceName)) continue;
-      const id = Number(g.organizationId);
-      if (!Number.isSafeInteger(id)) continue;
-      data.groups.push([id, g.healthcareServiceId, String(g.healthcareServiceName), g.earliestTime, g.referralNeed?.type === "T" ? 1 : 0, g.fundType?.type === "M" ? 1 : 0]);
-      const prev = byOrg.get(id);
-      if (!prev || g.earliestTime < prev[2]) byOrg.set(id, [id, String(g.organizationName ?? prev?.[1] ?? id), g.earliestTime]);
-    }
-    data.orgs = [...byOrg.values()].sort((a, b) => a[2] - b[2]);
-    await disambiguate(w, data.orgs);
+    Object.assign(data, institutionsFromSummary(body, data.child));
+    await disambiguate(w, data.orgs!);
   } catch (error) {
     if (!(error instanceof IprError)) throw error;
     data.orgsError = true;
@@ -809,7 +825,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       const code = Number(arg);
       // From search results: exactly the profession whose button was pressed, with the name shown on it.
       const fromSearch = state.step === "specialty_search" ? state.data.found?.find(([value]) => value === data)?.[1] : undefined;
-      let label = fromSearch ?? popularFor(d.child).find((s) => s.code === code)?.label;
+      let label = fromSearch ?? popularSpecialtyLabel(code, d.child);
       if (!label) {
         await loading(w, chatId, state, state.step, LOADING_SEARCH);
         const professions = await getProfessions(w.db, w.fetch, w.now).catch(() => []);
@@ -835,7 +851,7 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       const id = Number(arg);
       // Doctor branch: no free-times list here, the institution is typed in the next step.
       if (!d.byDoctor) await loading(w, chatId, state, "institution", LOADING_SLOTS);
-      let name = POPULAR_MUNICIPALITIES.find((m) => m.id === id)?.text;
+      let name = popularMunicipalityName(id);
       if (!name) {
         const all = await getMunicipalities(w.db, w.fetch, w.now).catch(() => []);
         name = all.find((m) => m.id === id)?.name;

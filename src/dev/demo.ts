@@ -1,6 +1,14 @@
 import { BudgetExceededError, SubrequestBudget } from "../budget";
-import { friendlyProfession, POPULAR_SPECIALTIES } from "../bot/wizard";
-import { isChildrenService, type WatchCriteria } from "../check/criteria";
+import {
+  criteriaFromWizard,
+  friendlyProfession,
+  institutionsFromSummary,
+  popularMunicipalityName,
+  popularSpecialtyLabel,
+  serviceOptions,
+  type WizardData,
+} from "../bot/wizard";
+import { summaryQuery, type WatchCriteria } from "../check/criteria";
 import { runChecks, SUBREQUEST_BUDGET, type RunReport } from "../check/run";
 import { addMonths, DAY_MS, vilniusDate } from "../check/time";
 import { createWatch, ensureUser } from "../db/watches";
@@ -35,8 +43,42 @@ function profession(list: Profession[], patterns: string[]): Profession {
   throw new DemoError(`profession not found: ${patterns.join(" / ")}`);
 }
 
-/** The wizard's label for a profession: the popular button's label, else the friendly IPR name. */
-const label = (p: Profession) => POPULAR_SPECIALTIES.find((s) => s.code === p.code)?.label ?? friendlyProfession(p.name);
+type Fetch = typeof fetch;
+
+/**
+ * Walks the wizard's specialty branch like a person would: specialty and municipality buttons (same labels),
+ * the summary call of step 4, the given institution (or the earliest one, or any), then the first service
+ * choice (general consultations come first) when the wizard would ask. Returns the wizard's own criteria.
+ */
+async function wizardCriteria(
+  f: Fetch,
+  child: boolean,
+  profession: Profession,
+  municipality: Municipality,
+  institution: "earliest" | "any",
+): Promise<WatchCriteria> {
+  const d: WizardData = {
+    child,
+    professionCode: profession.code,
+    specialtyLabel: popularSpecialtyLabel(profession.code, child) ?? friendlyProfession(profession.name),
+    municipalityId: municipality.id,
+    municipalityName: popularMunicipalityName(municipality.id) ?? municipality.name,
+  };
+  const { body } = await new IprClient({ fetch: f }).searchSummary(summaryQuery({ municipalityId: municipality.id, professionCode: profession.code }));
+  const { orgs, groups } = institutionsFromSummary(body, child);
+  if (institution === "earliest") {
+    const org = orgs[0];
+    if (!org) throw new DemoError(`no institution in ${d.municipalityName} has free times for ${d.specialtyLabel}`);
+    d.organizationId = org[0];
+    d.organizationName = org[1];
+  }
+  const services = serviceOptions(groups, d.organizationId);
+  if (services.length > 1) {
+    d.healthcareServiceIds = services[0]![0];
+    d.serviceLabel = services[0]![1];
+  }
+  return criteriaFromWizard(d);
+}
 
 /** Removes the chat's demo watches with their notified rows and any search state only they used. Returns how many. */
 export async function clearDemo(db: D1Database, chatId: number): Promise<number> {
@@ -79,39 +121,16 @@ export async function createDemo(env: Env, chatId: number, now = Date.now()): Pr
     const adult = profession(professions, ADULT_SPECIALTIES);
     const child = profession(professions, CHILD_SPECIALTIES);
     const forInstitution = profession(professions, INSTITUTION_SPECIALTIES);
-
-    // The institution with the earliest adult slot for this specialty in Vilnius right now.
-    const { body: summary } = await new IprClient({ fetch: budget.fetch }).searchSummary({
-      municipalityId: vilnius.id,
-      professionCode: forInstitution.code,
-      paymentType: 0,
-      referralNeedType: 0,
-    });
-    const org = summary.filter((g) => !isChildrenService(g.healthcareServiceName)).sort((a, b) => a.earliestTime - b.earliestTime)[0];
-    if (!org) throw new DemoError(`no Vilnius institution has free times for ${forInstitution.name}`);
-
-    const base = { paymentType: 0, referralNeedType: 0, healthcareServiceIds: null };
+    const [a, c, i] = await Promise.all([
+      wizardCriteria(budget.fetch, false, adult, vilnius, "any"),
+      wizardCriteria(budget.fetch, true, child, kaunas, "any"),
+      // The institution with the earliest adult slot for this specialty in Vilnius right now.
+      wizardCriteria(budget.fetch, false, forInstitution, vilnius, "earliest"),
+    ]);
     specs = [
-      {
-        criteria: { ...base, municipalityId: vilnius.id, professionCode: adult.code, label: label(adult), municipalityName: vilnius.name },
-        untilDate: oneMonth,
-      },
-      {
-        criteria: { ...base, municipalityId: kaunas.id, professionCode: child.code, label: label(child) + " (vaikui)", municipalityName: kaunas.name, includeChildren: true },
-        untilDate: oneMonth,
-      },
-      {
-        criteria: {
-          ...base,
-          municipalityId: vilnius.id,
-          professionCode: forInstitution.code,
-          label: label(forInstitution),
-          municipalityName: vilnius.name,
-          organizationId: Number(org.organizationId),
-          organizationName: org.organizationName ?? undefined,
-        },
-        untilDate: twoWeeks,
-      },
+      { criteria: a, untilDate: oneMonth },
+      { criteria: c, untilDate: oneMonth },
+      { criteria: i, untilDate: twoWeeks },
     ];
   } catch (error) {
     if (error instanceof BudgetExceededError) throw new DemoError("subrequest budget used up by reference lookups");
