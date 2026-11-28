@@ -28,7 +28,26 @@ Vizito signalas does the looking for you. Tell the bot which doctor you need, wh
 the public appointment search regularly and sends you a message with a link as soon as a matching slot
 appears. You then register yourself in e.sveikata, as usual.
 
-<!-- TODO(image): a screenshot of a notification in Telegram, docs/assets/digest.png -->
+## Screenshots
+
+<p>
+  <img src="docs/images/screenshots/01-start.png" alt="Welcome message from the bot with the main menu: New watch, My watches, Help" width="220">
+  <img src="docs/images/screenshots/03-institution.png" alt="Wizard step 4: choosing an institution, each button showing its nearest free time" width="220">
+  <img src="docs/images/screenshots/06-notification.png" alt="Notification listing new free appointment times, with Register buttons that open e.sveikata" width="220">
+  <img src="docs/images/screenshots/07-my-watches.png" alt="My watches: each watch with its until date, status, and Pause and Delete buttons" width="220">
+</p>
+
+<details>
+<summary>More screenshots</summary>
+<p>
+  <img src="docs/images/screenshots/02-specialty.png" alt="Wizard step 2: choosing a doctor's specialty from popular buttons or by search" width="220">
+  <img src="docs/images/screenshots/04-confirm.png" alt="Confirmation step summarising who, doctor, place, institution, service and until date" width="220">
+  <img src="docs/images/screenshots/05-watching.png" alt="Confirmation that the watch has started, with the nearest free time right now" width="220">
+  <img src="docs/images/screenshots/08-expired.png" alt="Message that a watch has ended, with how many free times were reported and buttons to watch another month or start a new watch" width="220">
+</p>
+</details>
+
+<sub>Screenshots are from a test instance. Appointment times are real data from the public registry at the time of capture; doctors' names are blurred.</sub>
 
 ## Features
 

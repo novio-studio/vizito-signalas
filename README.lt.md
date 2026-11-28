@@ -23,7 +23,26 @@ vėl atsilaisvina, bet niekada nežinia, kada.
 gydytoją, kur ir iki kada norite patekti, o botas kas 15 minučių patikrina e.sveikata ir parašo jums, kai
 atsiranda tinkamas laisvas laikas.
 
-<!-- TODO(image): pranešimo Telegram ekrano nuotrauka, docs/assets/digest.png -->
+## Ekrano nuotraukos
+
+<p>
+  <img src="docs/images/screenshots/01-start.png" alt="Boto pasisveikinimas ir pagrindinis meniu: Naujas stebėjimas, Mano stebėjimai, Pagalba" width="220">
+  <img src="docs/images/screenshots/03-institution.png" alt="4 žingsnis: gydymo įstaigos pasirinkimas, prie kiekvienos – artimiausias laisvas laikas" width="220">
+  <img src="docs/images/screenshots/06-notification.png" alt="Pranešimas apie naujus laisvus laikus su mygtukais „Registruotis“, atveriančiais e.sveikata" width="220">
+  <img src="docs/images/screenshots/07-my-watches.png" alt="Mano stebėjimai: kiekvienas stebėjimas su data, būsena ir mygtukais „Pristabdyti“ bei „Ištrinti“" width="220">
+</p>
+
+<details>
+<summary>Daugiau ekrano nuotraukų</summary>
+<p>
+  <img src="docs/images/screenshots/02-specialty.png" alt="2 žingsnis: gydytojo specialybės pasirinkimas iš populiarių arba paieška" width="220">
+  <img src="docs/images/screenshots/04-confirm.png" alt="Patvirtinimo žingsnis: kam, gydytojas, vieta, įstaiga, paslauga ir data" width="220">
+  <img src="docs/images/screenshots/05-watching.png" alt="Patvirtinimas, kad stebėjimas pradėtas, su artimiausiu dabartiniu laisvu laiku" width="220">
+  <img src="docs/images/screenshots/08-expired.png" alt="Žinutė, kad stebėjimas baigėsi, kiek laisvų laikų pranešta, ir mygtukai „Stebėti dar mėnesį“ bei „Naujas stebėjimas“" width="220">
+</p>
+</details>
+
+<sub>Ekrano nuotraukos iš bandomosios versijos. Vizitų laikai – tikri viešojo registro duomenys nuotraukos darymo metu; gydytojų vardai paslėpti.</sub>
 
 ## Kaip pradėti
 
