@@ -22,6 +22,17 @@ export async function ensureUser(db: D1Database, chatId: number, isAdmin = false
     .run();
 }
 
+/** Whether the user has accepted the privacy policy (watch criteria can reveal health information). */
+export async function hasConsented(db: D1Database, chatId: number): Promise<boolean> {
+  const row = await db.prepare(`SELECT consented_at FROM users WHERE chat_id = ?1`).bind(chatId).first<{ consented_at: number | null }>();
+  return row?.consented_at != null;
+}
+
+/** Stores the consent time; /delete (deleteUserData) removes it with the user row. */
+export async function recordConsent(db: D1Database, chatId: number, now = Date.now()): Promise<void> {
+  await db.prepare(`UPDATE users SET consented_at = ?2 WHERE chat_id = ?1`).bind(chatId, now).run();
+}
+
 /** Whether the user may have one more active watch (admins are not limited). */
 export async function canActivateMore(db: D1Database, chatId: number): Promise<boolean> {
   try {

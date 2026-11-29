@@ -2,11 +2,14 @@
 
 Vizito signalas is built to know as little as possible about the people who use it. This page describes
 exactly what the code stores, for how long, and how it is deleted. It describes the software in this
-repository; whoever runs an instance is responsible for running it as described.
+repository; whoever runs an instance is responsible for running it as described. The public privacy policy
+(in Lithuanian) is at [vizitosignalas.lt/privatumas](https://vizitosignalas.lt/privatumas).
 
 ## In short
 
 - The bot stores your **Telegram chat id** and **what your watches look for**. Nothing else about you.
+- Before your first watch, the bot asks for your **consent**, because what you look for can reveal
+  something about your health.
 - It never asks for, and never stores, your name, username, phone number, personal code (asmens kodas),
   e.sveikata login or health data.
 - Expired watches are deleted **30 days** after they end.
@@ -21,7 +24,7 @@ the rest of the update (your name, username, language or profile).
 
 | Table            | Personal data                                                                                                                                                                                                                                                                                                                     |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`          | Your chat id, when you first wrote to the bot, and whether the chat is the admin chat.                                                                                                                                                                                                                                            |
+| `users`          | Your chat id, when you first wrote to the bot, whether the chat is the admin chat, and when you gave consent (empty until you do).                                                                                                                                                                                                |
 | `watches`        | Per watch: your chat id; the search criteria — municipality, optional institution, specialty or doctor (public e.sveikata ids and display names), chosen services, whether it is a child's search, until date; status (active, paused, expired); when it was last checked and whether that worked; the time of the latest slot already sent to you. |
 | `notified`       | Ids of the public appointment slots already sent for each watch, with the time they were sent.                                                                                                                                                                                                                                   |
 | `wizard_state`   | While you set up a new watch: the step you are on and the choices so far, plus the id of the bot's message. Ignored after 1 hour.                                                                                                                                                                                                |
@@ -34,6 +37,18 @@ asking the same question), `runs` (counts per check run), `settings` (bot-wide f
 
 A watch for a specific doctor stores that doctor's public practitioner id and name, as listed in the public
 appointment search. It says only that someone is looking for an appointment with them, not who.
+
+## Consent
+
+Watch criteria (for example a specialty) can reveal information about health, so the legal basis for storing
+watches is your explicit consent (GDPR Art. 6(1)(a) and Art. 9(2)(a)). Before you create a watch, or extend an
+expired one, the bot shows a short consent message with a link to the privacy policy. "✅ Sutinku" stores the
+time in `users.consented_at` and continues; "Nesutinku" stores nothing and no watch is created. The admin chat
+is asked like everyone else. Watches created before consent was introduced keep working; their owners are
+asked the next time they create or extend a watch. `/delete` withdraws consent by deleting the user row.
+
+The rate-limit counter in `chat_limits` is kept on the basis of legitimate interest (GDPR Art. 6(1)(f)): it
+keeps the bot reliable and protects it from abuse.
 
 ## What is not stored
 
@@ -62,7 +77,8 @@ Clean-up runs at the start of every scheduled check (every 5 minutes).
 - **One watch:** "📋 Mano stebėjimai" → "🗑 Ištrinti" → "Taip, ištrinti" deletes the watch and its `notified`
   rows.
 - **Everything:** `/delete` → "Taip, ištrinti" deletes, in one batch, all your watches and their `notified`
-  rows, your wizard draft, your rate-limit row and your user row. Nothing about you remains in the database.
+  rows, your wizard draft, your rate-limit row and your user row (with your consent time). Nothing about you
+  remains in the database.
 - **Blocked bot or deleted account:** when Telegram answers that the chat is gone (bot blocked, account
   deactivated, chat not found), the bot deletes exactly the same data as `/delete`, and records only the time
   and Telegram's reason in `removed_users` for the admin's statistics.

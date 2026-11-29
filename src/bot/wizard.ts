@@ -1,7 +1,7 @@
 import { isChildrenService, isGeneralService, shortServiceName, summaryQuery, type WatchCriteria } from "../check/criteria";
 import { escapeHtml, shortDay, shortOrganization } from "../check/digest";
 import { addMonths, vilniusDate, vilniusEndOfDay, vilniusMidnight, vilniusTime } from "../check/time";
-import { canActivateMore, createWatch, findDuplicateWatch, WatchLimitError } from "../db/watches";
+import { canActivateMore, createWatch, findDuplicateWatch, hasConsented, WatchLimitError } from "../db/watches";
 import { IprClient, IprError, type SummaryGroup } from "../ipr/client";
 import {
   getInstitution,
@@ -15,7 +15,7 @@ import {
 } from "../ipr/reference";
 import { getSpecialists, searchSpecialists } from "../ipr/specialists";
 import { inlineKeyboard, type BotApi, type InlineKeyboardButton, type ReplyMarkup } from "./api";
-import { CHECK_INTERVAL_MINUTES, LIMIT_REACHED, MENU, watchButtons, watchCard, watchLabel } from "./texts";
+import { CHECK_INTERVAL_MINUTES, consentButtons, CONSENT_TEXT, LIMIT_REACHED, MENU, watchButtons, watchCard, watchLabel } from "./texts";
 
 /** A wizard older than this must be started again. */
 export const WIZARD_TTL_MS = 60 * 60 * 1000;
@@ -1055,6 +1055,11 @@ export function criteriaFromWizard(d: WizardData): WatchCriteria {
 }
 
 async function finish(w: WizardCtx, chatId: number, messageId: number, d: WizardData): Promise<void> {
+  // Normally asked before the wizard starts; this covers a wizard opened before consent existed or after /delete.
+  if (!(await hasConsented(w.db, chatId))) {
+    await clear(w.db, chatId);
+    return w.api.edit(chatId, messageId, CONSENT_TEXT, consentButtons());
+  }
   const criteria = criteriaFromWizard(d);
   const duplicate = await findDuplicateWatch(w.db, chatId, criteria, d.untilDate ?? null);
   if (duplicate) {

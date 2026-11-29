@@ -78,6 +78,7 @@ atsiranda tinkamas laisvas laikas.
 
 - Botas žino tik jūsų Telegram pokalbio numerį ir tai, ko ieškote (gydytoją ar specialybę, vietą ir datą).
 - Botas **nežino** jūsų vardo, asmens kodo ir nemato jūsų e.sveikata duomenų.
+- Iš to, ko ieškote, galima spręsti apie sveikatą, todėl prieš pirmą stebėjimą botas paprašo jūsų sutikimo.
 - Duomenys laikomi Cloudflare serveriuose, naudojami tik pranešimams siųsti ir niekam neparduodami ar
   neperduodami.
 - Pasibaigę stebėjimai ištrinami po 30 dienų.

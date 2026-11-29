@@ -5,7 +5,7 @@ import * as texts from "../src/bot/texts";
 import worker from "../src/index";
 import type { WatchCriteria } from "../src/check/criteria";
 import { runChecks } from "../src/check/run";
-import { createWatch, ensureUser, EXPIRED_KEPT_MS, MAX_ACTIVE_WATCHES } from "../src/db/watches";
+import { createWatch, ensureUser, EXPIRED_KEPT_MS, MAX_ACTIVE_WATCHES, recordConsent } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { createTestDb } from "./d1";
 
@@ -122,6 +122,7 @@ beforeEach(async () => {
   await ensureUser(db, ADMIN, true, NOW);
   await ensureUser(db, ALICE, false, NOW);
   await ensureUser(db, BOB, false, NOW);
+  await recordConsent(db, ALICE, NOW);
 });
 
 describe("watch expiry", () => {
@@ -241,6 +242,18 @@ describe("extend button", () => {
     expect(await statusOf(id)).toBe("expired");
     expect(net.method("editMessageText")[0].text).toBe("Toks stebėjimas jau yra.");
     expect(net.messages[0].reply_markup.inline_keyboard[0][0].callback_data).toBe(`p:${twin}`);
+  });
+
+  it("an existing user without consent is asked first; accepting extends the watch", async () => {
+    await db.prepare("UPDATE users SET consented_at = NULL WHERE chat_id = ?").bind(ALICE).run();
+    await handle(callback(ALICE, `x:${id}`), today);
+    expect(await statusOf(id)).toBe("expired");
+    expect(net.messages.at(-1)).toMatchObject({ text: texts.CONSENT_TEXT, reply_markup: texts.consentButtons(id) });
+
+    await handle(callback(ALICE, `c:y:${id}`, 60), today);
+    expect(await row("SELECT consented_at FROM users WHERE chat_id = ?", ALICE)).toEqual({ consented_at: today });
+    expect(await statusOf(id)).toBe("active");
+    expect(net.method("editMessageText").at(-1)).toMatchObject({ message_id: 60, text: expect.stringContaining("✅ Stebima") });
   });
 
   it("another chat cannot extend someone else's watch", async () => {

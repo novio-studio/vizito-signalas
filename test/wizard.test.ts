@@ -4,7 +4,7 @@ import { MAX_CALENDAR_GROUPS, runChecks } from "../src/check/run";
 import { handleUpdate, type Update } from "../src/bot/handler";
 import * as texts from "../src/bot/texts";
 import { CANCELLED_TEXT, DUPLICATE_WATCH, orgLabel, SERVICE_HELP, SERVICE_HELP_NO_GENERAL, serviceButtonLabel, DOCTOR_NO_SLOTS, DOCTOR_NOT_FOUND, DOCTORS_UNAVAILABLE, EXPIRED_TEXT, LOADING_SAVE, LOADING_SEARCH, LOADING_SLOTS, NOTHING_FOUND, parseUntilDate, WIZARD_TTL_MS } from "../src/bot/wizard";
-import { createWatch, ensureUser, MAX_ACTIVE_WATCHES } from "../src/db/watches";
+import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, recordConsent } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { maybeRefreshInstitutions } from "../src/ipr/refresh";
 import { IprClient } from "../src/ipr/client";
@@ -155,6 +155,39 @@ beforeEach(async () => {
   net = new FakeNet();
   net.summary = KAUNAS_EYE;
   clock = NOW;
+  await ensureUser(db, USER, false, NOW);
+  await recordConsent(db, USER, NOW);
+});
+
+describe("consent before the first watch", () => {
+  const NEWCOMER = 444;
+  const consentedAt = () => row<{ consented_at: number | null }>("SELECT consented_at FROM users WHERE chat_id = ?", NEWCOMER);
+
+  it("asks for consent instead of the wizard; accepting stores the time and starts the wizard", async () => {
+    await say(texts.BTN_NEW, NEWCOMER);
+    expect(net.last).toMatchObject({ text: texts.CONSENT_TEXT });
+    expect(buttons(net.last).map((b) => [b.text, b.callback_data])).toEqual([["✅ Sutinku", "c:y"], ["Nesutinku", "c:n"]]);
+    expect(await row("SELECT 1 AS x FROM wizard_state WHERE chat_id = ?", NEWCOMER)).toBeNull();
+    expect((await consentedAt())!.consented_at).toBeNull();
+
+    await press("c:y", 70, NEWCOMER);
+    expect((await consentedAt())!.consented_at).toBe(clock);
+    expect(net.tg("editMessageText").at(-1)).toMatchObject({ message_id: 70, text: texts.CONSENT_TEXT, reply_markup: { inline_keyboard: [] } });
+    expect(net.tg("sendMessage").at(-1).text).toContain("Kam ieškote vizito?");
+
+    // Asked only once.
+    await say(texts.BTN_NEW, NEWCOMER);
+    expect(net.tg("sendMessage").at(-1).text).toContain("Kam ieškote vizito?");
+  });
+
+  it("declining stores nothing and shows the menu", async () => {
+    await say(texts.BTN_NEW, NEWCOMER);
+    await press("c:n", 70, NEWCOMER);
+    expect((await consentedAt())!.consented_at).toBeNull();
+    expect(await row("SELECT 1 AS x FROM wizard_state WHERE chat_id = ?", NEWCOMER)).toBeNull();
+    expect(net.tg("sendMessage").at(-1)).toMatchObject({ text: texts.CONSENT_DECLINED, reply_markup: texts.MENU });
+    expect(texts.CONSENT_DECLINED).toBe("Gerai. Be sutikimo negaliu sukurti stebėjimo. Jei apsigalvosite, spauskite „➕ Naujas stebėjimas“.");
+  });
 });
 
 describe("new watch wizard", () => {

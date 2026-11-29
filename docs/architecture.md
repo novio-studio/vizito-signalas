@@ -64,6 +64,7 @@ erDiagram
         INTEGER chat_id PK
         INTEGER created_at
         INTEGER is_admin
+        INTEGER consented_at
     }
     watches {
         INTEGER id PK

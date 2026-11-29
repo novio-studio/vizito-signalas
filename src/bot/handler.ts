@@ -6,7 +6,9 @@ import {
   ensureUser,
   extendExpiredWatch,
   getWatch,
+  hasConsented,
   listWatches,
+  recordConsent,
   removeGoneUser,
   setWatchStatus,
   WatchLimitError,
@@ -111,7 +113,7 @@ async function onMessage(ctx: Ctx, message: Message): Promise<void> {
 
   if (command === "start") return ctx.api.send(chatId, t.START_TEXT, t.MENU);
   if (command === "pagalba" || command === "help" || text === t.BTN_HELP) return ctx.api.send(chatId, t.HELP_TEXT, t.MENU);
-  if (text === t.BTN_NEW) return startWizard(ctx, chatId);
+  if (text === t.BTN_NEW) return newWatch(ctx, chatId);
   if (text === t.BTN_LIST) return sendWatchList(ctx, chatId);
   if (command === "delete") return ctx.api.send(chatId, t.DELETE_ALL_ASK, t.DELETE_ALL_BUTTONS);
   if (command && admin && isAdminCommand(command)) return ctx.api.send(chatId, await runAdminCommand(ctx.db, command, ctx.now, await simulatingFailure(ctx.env)), t.MENU);
@@ -149,6 +151,21 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
   if (data === "nw") {
     await ctx.api.answer(query.id);
     await ensureUser(ctx.db, chatId, isAdminChat(ctx.env, chatId), ctx.now);
+    return newWatch(ctx, chatId);
+  }
+
+  const consent = /^c:(?:(n)|y(?::(\d{1,15}))?)$/.exec(data);
+  if (consent) {
+    if (!consent[1]) {
+      await ensureUser(ctx.db, chatId, isAdminChat(ctx.env, chatId), ctx.now);
+      await recordConsent(ctx.db, chatId, ctx.now);
+      // Consent given from "🔁 Stebėti dar mėnesį": extend now; the consent message becomes the watch card.
+      if (consent[2] !== undefined) return extend(ctx, chatId, messageId, query.id, Number(consent[2]));
+    }
+    // The consent message keeps its text, only the buttons go away.
+    await ctx.api.answer(query.id);
+    await ctx.api.edit(chatId, messageId, t.CONSENT_TEXT);
+    if (consent[1]) return ctx.api.send(chatId, t.CONSENT_DECLINED, t.MENU);
     return startWizard(ctx, chatId);
   }
 
@@ -198,8 +215,21 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
   }
 }
 
-/** "🔁 Stebėti dar mėnesį" on an expiry message: same criteria, until today + 1 month (Vilnius). */
+/** "➕ Naujas stebėjimas": the consent message first if the user has not accepted it yet, otherwise the wizard. */
+async function newWatch(ctx: Ctx, chatId: number): Promise<void> {
+  if (!(await hasConsented(ctx.db, chatId))) return ctx.api.send(chatId, t.CONSENT_TEXT, t.consentButtons());
+  return startWizard(ctx, chatId);
+}
+
+/**
+ * "🔁 Stebėti dar mėnesį" on an expiry message: same criteria, until today + 1 month (Vilnius).
+ * Asks for consent first if the user has not given it yet.
+ */
 async function extend(ctx: Ctx, chatId: number, messageId: number, queryId: string, watchId: number): Promise<void> {
+  if (!(await hasConsented(ctx.db, chatId))) {
+    await ctx.api.answer(queryId);
+    return ctx.api.send(chatId, t.CONSENT_TEXT, t.consentButtons(watchId));
+  }
   const untilDate = addMonths(vilniusDate(ctx.now), 1);
   let result;
   try {

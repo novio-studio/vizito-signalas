@@ -16,6 +16,8 @@ export const MENU: ReplyMarkup = {
   is_persistent: true,
 };
 
+export const PRIVACY_URL = "https://vizitosignalas.lt/privatumas";
+
 export const START_TEXT = `Sveiki! 👋
 
 Aš – <b>Vizito signalas</b>. Padedu rasti laisvą laiką pas gydytoją: pats reguliariai tikrinu e.sveikata ir parašau jums, kai atsiranda laisvas laikas.
@@ -23,6 +25,8 @@ Aš – <b>Vizito signalas</b>. Padedu rasti laisvą laiką pas gydytoją: pats 
 Užsiregistruoti reikės jums patiems e.sveikata svetainėje – aš tik pranešu, kad laikas atsirado.
 
 Naudotis nemokama.
+
+Privatumo politika: ${PRIVACY_URL}
 
 Pasirinkite, ką norite daryti, meniu apačioje 👇`;
 
@@ -41,7 +45,8 @@ Nuorodos atsidaro Telegram viduje esančioje naršyklėje. Jei patogiau savo įp
 <b>🔒 Privatumas</b>
 Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.
 
-Norėdami ištrinti visus savo duomenis, parašykite /delete.`;
+Norėdami ištrinti visus savo duomenis, parašykite /delete.
+Privatumo politika: ${PRIVACY_URL}`;
 
 export const NO_WATCHES = `Kol kas neturite jokių stebėjimų.
 
@@ -72,6 +77,26 @@ export const DELETE_ALL_BUTTONS = inlineKeyboard([
     { text: "Ne", callback_data: "ua:n" },
   ],
 ]);
+
+export const CONSENT_TEXT = `Prieš pradedant 🙂
+
+Kad galėčiau pranešti apie laisvus laikus, saugosiu jūsų Telegram pokalbio numerį ir tai, ko ieškote (pvz., gydytojo specialybę). Iš to galima spręsti apie sveikatą, todėl reikia jūsų sutikimo.
+
+Nesaugau vardų, asmens kodų ar e.sveikata duomenų. Duomenys naudojami tik pranešimams. Bet kada galite viską ištrinti – parašykite /delete.
+
+Privatumo politika: ${PRIVACY_URL}`;
+export const CONSENT_DECLINED = `Gerai. Be sutikimo negaliu sukurti stebėjimo. Jei apsigalvosite, spauskite „${BTN_NEW}“.`;
+
+/** Consent buttons. After "Sutinku" the wizard starts, or with `extendWatchId` that expired watch is extended. */
+export function consentButtons(extendWatchId?: number): ReplyMarkup {
+  const accept = extendWatchId === undefined ? "c:y" : `c:y:${extendWatchId}`;
+  return inlineKeyboard([
+    [
+      { text: "✅ Sutinku", callback_data: accept },
+      { text: "Nesutinku", callback_data: "c:n" },
+    ],
+  ]);
+}
 
 const longDate = new Intl.DateTimeFormat("lt-LT", { timeZone: "Europe/Vilnius", year: "numeric", month: "long", day: "numeric" });
 
