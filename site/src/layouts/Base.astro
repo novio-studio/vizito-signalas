@@ -1,14 +1,11 @@
 ---
 import "../styles/global.css";
 
-// Self-hosted Inter (latin + latin-ext, 400/600/700). Imported as URLs so the
+// Self-hosted Inter 4.1, subset to Basic Latin, Lithuanian letters and the
+// punctuation the site uses (one file per weight). Imported as URLs so the
 // preload links and the @font-face rules point at the same hashed files.
-import latin400 from "@fontsource/inter/files/inter-latin-400-normal.woff2?url";
-import latin600 from "@fontsource/inter/files/inter-latin-600-normal.woff2?url";
-import latin700 from "@fontsource/inter/files/inter-latin-700-normal.woff2?url";
-import latinExt400 from "@fontsource/inter/files/inter-latin-ext-400-normal.woff2?url";
-import latinExt600 from "@fontsource/inter/files/inter-latin-ext-600-normal.woff2?url";
-import latinExt700 from "@fontsource/inter/files/inter-latin-ext-700-normal.woff2?url";
+import inter400 from "../assets/fonts/inter-400.woff2?url";
+import inter700 from "../assets/fonts/inter-700.woff2?url";
 
 interface Props {
   title?: string;
@@ -23,24 +20,15 @@ const {
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogImage = new URL("/og.png", Astro.site).href;
 
-const LATIN =
-  "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
-const LATIN_EXT =
-  "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF";
-
-const faces: Array<[number, string, string]> = [
-  [400, latin400, LATIN],
-  [600, latin600, LATIN],
-  [700, latin700, LATIN],
-  [400, latinExt400, LATIN_EXT],
-  [600, latinExt600, LATIN_EXT],
-  [700, latinExt700, LATIN_EXT],
-];
-
-const fontCss = faces
+const fontCss = (
+  [
+    [400, inter400],
+    [700, inter700],
+  ] as const
+)
   .map(
-    ([weight, url, range]) =>
-      `@font-face{font-family:"Inter";font-style:normal;font-weight:${weight};font-display:swap;src:url(${url}) format("woff2");unicode-range:${range}}`,
+    ([weight, url]) =>
+      `@font-face{font-family:"Inter";font-style:normal;font-weight:${weight};font-display:swap;src:url(${url}) format("woff2")}`,
   )
   .join("");
 ---
@@ -60,8 +48,8 @@ const fontCss = faces
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <link rel="preload" href={latin400} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={latin700} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={inter400} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={inter700} as="font" type="font/woff2" crossorigin />
     <style is:inline set:html={fontCss} />
 
     <meta property="og:type" content="website" />

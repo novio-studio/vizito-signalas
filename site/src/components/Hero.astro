@@ -18,13 +18,13 @@ import { TELEGRAM_URL } from "../config";
       <div class="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <a
           href={TELEGRAM_URL}
-          class="inline-flex w-full items-center justify-center rounded-full bg-accent px-7 py-3.5 font-semibold text-on-accent shadow-sm transition hover:brightness-95 sm:w-auto"
+          class="inline-flex w-full items-center justify-center rounded-full bg-accent px-7 py-3.5 font-bold text-on-accent shadow-sm transition hover:brightness-95 sm:w-auto"
         >
           Atidaryti Telegram
         </a>
         <a
           href="#kaip-veikia"
-          class="inline-flex w-full items-center justify-center rounded-full border-2 border-brand-700 px-7 py-3 font-semibold text-brand-700 transition hover:bg-brand-50 sm:w-auto"
+          class="inline-flex w-full items-center justify-center rounded-full border-2 border-brand-700 px-7 py-3 font-bold text-brand-700 transition hover:bg-brand-50 sm:w-auto"
         >
           Kaip tai veikia
         </a>
@@ -59,10 +59,15 @@ import { TELEGRAM_URL } from "../config";
         ></video>
         <script is:inline>
           if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            var v = document.getElementById("demo-video");
-            v.autoplay = false;
-            v.pause();
-            v.controls = true;
+            var stopDemo = function () {
+              var v = document.getElementById("demo-video");
+              if (!v) return;
+              v.autoplay = false;
+              v.pause();
+              v.controls = true;
+            };
+            if (document.readyState === "complete") stopDemo();
+            else window.addEventListener("load", stopDemo, { once: true });
           }
         </script>
       </div>
