@@ -8,6 +8,7 @@
     "not_found_handling": "404-page"
   },
   "workers_dev": false,
-  "preview_urls": false
-  // No routes yet; the custom domain is added before launch.
+  "preview_urls": false,
+  // Production custom domain; www is redirected to the apex by a Cloudflare redirect rule.
+  "routes": [{ "pattern": "vizitosignalas.lt", "custom_domain": true }]
 }

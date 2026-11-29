@@ -39,8 +39,11 @@ npm run deploy   # astro build && wrangler deploy
 
 `wrangler.jsonc` defines an assets-only Worker named `vizito-signalas-site` with no script: Cloudflare serves
 `dist/` directly, and unknown paths get `404.html` with status 404 (`not_found_handling: "404-page"`). The
-`workers.dev` and preview URLs are disabled, so the site is reachable only through routes or a custom domain
-added in `wrangler.jsonc`.
+`workers.dev` and preview URLs are disabled, so the site is reachable only through the custom domain.
+
+The custom domain `vizitosignalas.lt` is set in `routes` in `wrangler.jsonc`. `www.vizitosignalas.lt` is
+redirected to the apex by a Cloudflare redirect rule, managed in the dashboard, not in this repo. Deploy with
+`npm run deploy` only after the zone is active in Cloudflare.
 
 Deploys are manual and need a Cloudflare login (`npx wrangler login`). CI only checks that the site builds; it
 never deploys.
