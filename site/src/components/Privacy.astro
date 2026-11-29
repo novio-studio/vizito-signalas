@@ -1,6 +1,4 @@
 ---
-import { repoPublic, repoUrl } from "../config";
-
 // Check icon from Tabler Icons (MIT, https://tabler.io/icons).
 const points = [
   "Saugo tik jūsų Telegram pokalbio numerį ir tai, ko ieško jūsų stebėjimai.",
@@ -47,18 +45,13 @@ const points = [
       }
     </ul>
 
-    {
-      repoPublic && (
-        <p class="mx-auto mt-8 max-w-2xl">
-          <a
-            href={`${repoUrl}/blob/main/docs/privacy.md`}
-            rel="noopener"
-            class="rounded font-bold text-brand-700 underline underline-offset-4 transition-colors hover:text-brand-900"
-          >
-            Išsamus privatumo aprašas
-          </a>
-        </p>
-      )
-    }
+    <p class="mx-auto mt-8 max-w-2xl">
+      <a
+        href="/privatumas"
+        class="rounded font-bold text-brand-700 underline underline-offset-4 transition-colors hover:text-brand-900"
+      >
+        Išsamus privatumo aprašas
+      </a>
+    </p>
   </div>
 </section>
