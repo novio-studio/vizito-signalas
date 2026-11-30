@@ -1,5 +1,6 @@
 import { queryKey, type WatchCriteria } from "../check/criteria";
 import { DAY_MS, isIsoDate } from "../check/time";
+import { countDaily } from "./stats";
 
 export const MAX_ACTIVE_WATCHES = 3;
 /** Expired watches are deleted this long after they expired. */
@@ -13,13 +14,13 @@ export class WatchLimitError extends Error {
 }
 
 export async function ensureUser(db: D1Database, chatId: number, isAdmin = false, now = Date.now()): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO users (chat_id, created_at, is_admin) VALUES (?1, ?2, ?3)
-       ON CONFLICT(chat_id) DO UPDATE SET is_admin = MAX(users.is_admin, excluded.is_admin)`,
-    )
+  const inserted = await db
+    .prepare(`INSERT INTO users (chat_id, created_at, is_admin) VALUES (?1, ?2, ?3) ON CONFLICT(chat_id) DO NOTHING`)
     .bind(chatId, now, isAdmin ? 1 : 0)
     .run();
+  if (inserted.meta.changes > 0) return countDaily(db, "new_users", now);
+  // Existing user: the admin flag is only ever raised, never cleared.
+  if (isAdmin) await db.prepare(`UPDATE users SET is_admin = 1 WHERE chat_id = ?1 AND is_admin = 0`).bind(chatId).run();
 }
 
 /** Whether the user has accepted the privacy policy (watch criteria can reveal health information). */
@@ -76,6 +77,7 @@ export async function createWatch(db: D1Database, watch: NewWatch, now = Date.no
     )
     .bind(watch.chatId, JSON.stringify(watch.criteria), key, watch.untilDate, now)
     .first<{ id: number }>();
+  await countDaily(db, "watches_created", now);
   return row!.id;
 }
 

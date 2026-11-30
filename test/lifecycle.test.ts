@@ -331,6 +331,25 @@ describe("gone chats", () => {
     expect(net.messages[0].text).toContain("pasibaigę 1");
     expect(net.messages[0].text).toContain("Pašalinti naudotojai (užblokavo botą) per 7 d.: 1");
   });
+
+  it("counts new users, created watches and delivered notifications per Vilnius day", async () => {
+    const DAVE = 444;
+    const today = async () => row("SELECT * FROM daily_stats WHERE day = '2026-12-10'");
+    await ensureUser(db, DAVE, false, NOW);
+    await ensureUser(db, DAVE, false, NOW); // an existing user is not counted again
+    expect(await today()).toEqual({ day: "2026-12-10", new_users: 4, watches_created: 0, notifications_sent: 0 });
+
+    await createWatch(db, { chatId: DAVE, criteria: CARDIO, untilDate: null }, NOW);
+    net.slotAt = lt("2026-12-12T10:00");
+    await run(NOW);
+    expect(net.messages).toHaveLength(1);
+    expect(await today()).toEqual({ day: "2026-12-10", new_users: 4, watches_created: 1, notifications_sent: 1 });
+    expect(await count("SELECT COUNT(*) AS n FROM daily_stats")).toBe(1);
+
+    await handle(message(ADMIN, "/stats"), NOW);
+    expect(net.messages.at(-1).text).toContain("Per 30 d.:\n  nauji naudotojai: 4\n  sukurti stebėjimai: 1\n  išsiųsti pranešimai: 1");
+    expect(net.messages.at(-1).text).toContain("Iš viso nuo 2026-12-10:");
+  });
 });
 
 describe("Telegram 429", () => {

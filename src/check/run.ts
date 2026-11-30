@@ -4,6 +4,7 @@ import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQue
 import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
 import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
+import { countDaily } from "../db/stats";
 import { failingFetch, simulationMode } from "../dev/simulate";
 import { expiryNotice } from "../bot/texts";
 import { Notifier } from "./notifier";
@@ -230,6 +231,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
       for (const watch of watches) {
         const outcome = await notifyWatch(db, notifier, watch, found.slots, now);
         report.notificationsSent += outcome.sent;
+        if (outcome.sent) await countDaily(db, "notifications_sent", now, log);
         if (notifier.removed.has(watch.chat_id)) continue; // user and watch are gone
         await updateWatch(db, watch.id, now, outcome.error ? "telegram_failed" : "ok", outcome.error);
         if (outcome.budgetExhausted) stopped = true;

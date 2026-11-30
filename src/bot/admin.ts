@@ -1,7 +1,7 @@
 import type { WatchCriteria } from "../check/criteria";
 import { escapeHtml } from "../check/digest";
 import { GROUP_START_COST, oldestGroupAge, STALE_ALERT_MS, SUBREQUEST_BUDGET } from "../check/run";
-import { CHECK_INTERVAL_MIN, DAY_MS, vilniusTime } from "../check/time";
+import { CHECK_INTERVAL_MIN, DAY_MS, vilniusDate, vilniusTime } from "../check/time";
 import { vilniusDateTime } from "./texts";
 
 /** Admin-only commands with their one-line descriptions (also used for the admin command menu). */
@@ -70,6 +70,24 @@ async function stats(db: D1Database, now: number): Promise<string> {
     )
     .bind(now - DAY_MS, now - 7 * DAY_MS)
     .first<{ users: number; active: number; paused: number; expired: number; removed: number; groups: number; digests: number; runs: number }>())!;
+  // Last 30 Vilnius calendar days, today included.
+  const since30 = new Date(Date.parse(vilniusDate(now) + "T00:00:00Z") - 29 * DAY_MS).toISOString().slice(0, 10);
+  const totals = (await db
+    .prepare(
+      `SELECT MIN(day) AS first_day,
+              COALESCE(SUM(new_users), 0) AS users, COALESCE(SUM(watches_created), 0) AS watches, COALESCE(SUM(notifications_sent), 0) AS sent,
+              COALESCE(SUM(CASE WHEN day >= ?1 THEN new_users END), 0) AS users30,
+              COALESCE(SUM(CASE WHEN day >= ?1 THEN watches_created END), 0) AS watches30,
+              COALESCE(SUM(CASE WHEN day >= ?1 THEN notifications_sent END), 0) AS sent30
+       FROM daily_stats`,
+    )
+    .bind(since30)
+    .first<{ first_day: string | null; users: number; watches: number; sent: number; users30: number; watches30: number; sent30: number }>())!;
+  const block = (users: number, watches: number, sent: number) => [
+    `  nauji naudotojai: ${users}`,
+    `  sukurti stebėjimai: ${watches}`,
+    `  išsiųsti pranešimai: ${sent}`,
+  ];
   return [
     "<b>📊 Statistika</b>",
     `Naudotojai: ${r.users}`,
@@ -77,6 +95,10 @@ async function stats(db: D1Database, now: number): Promise<string> {
     `Pašalinti naudotojai (užblokavo botą) per 7 d.: ${r.removed}`,
     `Užklausų grupės (aktyvios): ${r.groups}`,
     `Pranešimai per 24 val.: ${r.digests} (paleidimų: ${r.runs})`,
+    "Per 30 d.:",
+    ...block(totals.users30, totals.watches30, totals.sent30),
+    totals.first_day ? `Iš viso nuo ${totals.first_day}:` : "Iš viso: dar nėra duomenų",
+    ...(totals.first_day ? block(totals.users, totals.watches, totals.sent) : []),
   ].join("\n");
 }
 
