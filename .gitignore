@@ -6,8 +6,6 @@ node_modules/
 *.sqlite
 *.sqlite3
 .DS_Store
-.claude/
-CLAUDE.md
 site/node_modules/
 site/dist/
 site/.astro/
