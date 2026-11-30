@@ -6,7 +6,7 @@ export const repoPublic = true;
 // Set to a URL string to show the matching support button.
 export const support: { kofi: string | null; githubSponsors: string | null } = {
   kofi: "https://ko-fi.com/noviostudio",
-  githubSponsors: null,
+  githubSponsors: "https://github.com/sponsors/northlamp",
 };
 export const hasSupport = Boolean(support.kofi || support.githubSponsors);
 
