@@ -1,6 +1,7 @@
 {
   "name": "vizito-signalas-site",
   "private": true,
+  "author": "Simonas Jankūnas (https://github.com/northlamp)",
   "type": "module",
   "scripts": {
     "dev": "astro dev",

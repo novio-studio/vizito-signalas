@@ -123,6 +123,10 @@ Taip. Pirmame žingsnyje pasirinkite „🧒 Vaikui“.
 
 Botas nemokamas. Parama per [Ko-fi](https://ko-fi.com/noviostudio) padeda padengti serverio ir domeno išlaidas.
 
+## Autorius
+
+Sukūrė Simonas Jankūnas ([@northlamp](https://github.com/northlamp)), Novio ([novio.lt](https://novio.lt)).
+
 ## Svarbu
 
 Vizito signalas – **neoficialus**, savarankiškas projektas. Jis nėra susijęs su e.sveikata, Registrų centru ar

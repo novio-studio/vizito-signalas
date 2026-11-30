@@ -15,7 +15,7 @@
     "cloudflare-d1"
   ],
   "license": "MIT",
-  "author": "Novio",
+  "author": "Simonas Jankūnas (https://github.com/northlamp)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/novio-studio/vizito-signalas.git"

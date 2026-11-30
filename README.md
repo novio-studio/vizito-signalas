@@ -221,6 +221,10 @@ Contributions are welcome — code, Lithuanian copy, documentation and bug repor
 Please do not report vulnerabilities in public issues. Use GitHub's private vulnerability reporting as described
 in [SECURITY.md](SECURITY.md).
 
+## Author
+
+Made by Simonas Jankūnas ([@northlamp](https://github.com/northlamp)) at Novio ([novio.lt](https://novio.lt)).
+
 ## License
 
 [MIT](LICENSE) © 2026 Novio
