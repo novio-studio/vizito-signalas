@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0](https://github.com/novio-studio/vizito-signalas/compare/v0.2.0...v1.0.0) (2026-11-30)
+
+
+### Features
+
+* **bot:** keep daily usage totals for /stats ([c4fef3d](https://github.com/novio-studio/vizito-signalas/commit/c4fef3da90548fe6d4edeac80fecff327a01bca6))
+
+
+### Documentation
+
+* add author to README, LICENSE and package metadata ([a046f03](https://github.com/novio-studio/vizito-signalas/commit/a046f0373ea23b0006140dfb348f0172e0be7b44))
+* describe daily usage totals in privacy and architecture docs ([9cdd6e9](https://github.com/novio-studio/vizito-signalas/commit/9cdd6e987dd2058edafd438e50060878c830df3f))
+* mark 1.0.0 as the public launch release ([a805f65](https://github.com/novio-studio/vizito-signalas/commit/a805f656a7678880cb84220817dcf292755afe82))
+
 ## [0.2.0](https://github.com/novio-studio/vizito-signalas/compare/v0.1.0...v0.2.0) (2026-11-30)
 
 
