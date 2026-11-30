@@ -141,7 +141,7 @@ describe("messages", () => {
       "Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.",
     );
     expect(texts.START_TEXT).toContain("\n\nPrivatumo politika: https://vizitosignalas.lt/privatumas\n\n");
-    expect(texts.HELP_TEXT).toMatch(/parašykite \/delete\.\nPrivatumo politika: https:\/\/vizitosignalas\.lt\/privatumas$/);
+    expect(texts.HELP_TEXT).toMatch(/parašykite \/delete\.\n☕ Paremti: https:\/\/ko-fi\.com\/noviostudio\nPrivatumo politika: https:\/\/vizitosignalas\.lt\/privatumas$/);
     // The consent text is approved word for word, including its "pvz.,".
     for (const text of (Object.values(texts) as unknown[]).filter((v): v is string => typeof v === "string" && v !== texts.CONSENT_TEXT)) {
       expect(text).not.toMatch(/Jūs|Jum|pvz\.,|pvz\.\./);

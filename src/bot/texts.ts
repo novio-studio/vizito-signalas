@@ -46,6 +46,7 @@ Nuorodos atsidaro Telegram viduje esančioje naršyklėje. Jei patogiau savo įp
 Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.
 
 Norėdami ištrinti visus savo duomenis, parašykite /delete.
+☕ Paremti: https://ko-fi.com/noviostudio
 Privatumo politika: ${PRIVACY_URL}`;
 
 export const NO_WATCHES = `Kol kas neturite jokių stebėjimų.

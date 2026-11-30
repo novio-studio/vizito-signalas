@@ -119,6 +119,10 @@ Kas 15 minučių. Jei laisvas laikas atsiranda ir greitai dingsta, botas jo gali
 **Ar galiu ieškoti vizito vaikui?**
 Taip. Pirmame žingsnyje pasirinkite „🧒 Vaikui“.
 
+## Parama
+
+Botas nemokamas. Parama per [Ko-fi](https://ko-fi.com/noviostudio) padeda padengti serverio ir domeno išlaidas.
+
 ## Svarbu
 
 Vizito signalas – **neoficialus**, savarankiškas projektas. Jis nėra susijęs su e.sveikata, Registrų centru ar

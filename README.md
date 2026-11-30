@@ -207,6 +207,10 @@ bot asks for your consent before your first watch. Exactly what is stored, for h
 
 Ideas and feedback are welcome in [issues](https://github.com/novio-studio/vizito-signalas/issues).
 
+## Support
+
+The bot is free to use. Tips via [Ko-fi](https://ko-fi.com/noviostudio) help cover server and domain costs.
+
 ## Contributing
 
 Contributions are welcome — code, Lithuanian copy, documentation and bug reports alike. Please read
