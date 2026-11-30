@@ -1,7 +1,7 @@
 export const TELEGRAM_URL = "https://t.me/VizitoSignalasBot";
 
 export const repoUrl = "https://github.com/novio-studio/vizito-signalas";
-export const repoPublic = false;
+export const repoPublic = true;
 
 // Set to a URL string to show the matching support button.
 export const support: { kofi: string | null; githubSponsors: string | null } = {
