@@ -16,6 +16,7 @@ interface Props {
 const {
   title = "Vizito signalas – laisvas vizitas pas gydytoją",
   description = "Nemokamas Telegram botas, kuris parašo, kai e.sveikata atsiranda laisvas vizitas pas jūsų pasirinktą gydytoją.",
+  noindex = false,
 } = Astro.props;
 
 const canonical = new URL(Astro.url.pathname, Astro.site);
