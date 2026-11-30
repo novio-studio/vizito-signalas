@@ -12,3 +12,4 @@ export const hasSupport = Boolean(support.kofi || support.githubSponsors);
 
 export const contactEmail: string | null = "labas@vizitosignalas.lt";
 export const noviUrl: string | null = "https://novio.lt";
+export const authorUrl: string | null = "https://github.com/northlamp";
