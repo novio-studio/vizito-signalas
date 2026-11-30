@@ -16,6 +16,8 @@ repository; whoever runs an instance is responsible for running it as described.
 - **`/delete`** removes everything at once. If you **block the bot**, your data is removed automatically the
   next time the bot tries to message you.
 - Your data is stored on Cloudflare, used only to send notifications, and never sold or shared.
+- For each day the bot keeps only total counts (new users, watches created, notifications sent). They are not
+  linked to any person and cannot identify anyone.
 
 ## What is stored, table by table
 
@@ -32,7 +34,8 @@ the rest of the update (your name, username, language or profile).
 | `removed_users`  | When a chat was removed because Telegram reported it gone, and Telegram's reason text. **No chat id.**                                                                                                                                                                                                                          |
 
 The other tables hold no personal data: `search_runs` and `summary_groups` (per search, shared by everyone
-asking the same question), `runs` (counts per check run), `settings` (bot-wide flags), and `ref_cache` and
+asking the same question), `runs` (counts per check run), `daily_stats` (only
+total counts per day: new users, watches created, notifications sent), `settings` (bot-wide flags), and `ref_cache` and
 `institutions` (public reference lists from e.sveikata).
 
 A watch for a specific doctor stores that doctor's public practitioner id and name, as listed in the public
@@ -69,6 +72,7 @@ keeps the bot reliable and protects it from abuse.
 | `chat_limits`                              | Pruned when idle for more than a day, or on `/delete`.                                                 |
 | `removed_users`                            | 30 days.                                                                                               |
 | `runs`                                     | The latest 200 check runs.                                                                             |
+| `daily_stats`                              | Kept; daily totals only, not linked to any person.                                                     |
 
 Clean-up runs at the start of every scheduled check (every 5 minutes).
 

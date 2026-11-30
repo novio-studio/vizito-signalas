@@ -134,7 +134,7 @@ erDiagram
     }
 ```
 
-**Standalone tables** with no relations: `removed_users`, `runs`, `settings`, `ref_cache` and `institutions`
+**Standalone tables** with no relations: `removed_users`, `runs`, `daily_stats`, `settings`, `ref_cache` and `institutions`
 (see the table below). `users`, `watches` and `notified` have real foreign keys; the code also deletes child
 rows explicitly.
 
@@ -149,6 +149,7 @@ rows explicitly.
 | `chat_limits`    | Per-chat update counter (60 s window) and the last button press, for double-tap detection.                                                                                                                                    |
 | `removed_users`  | Only the time and reason a chat was removed because Telegram reported it gone; no chat id. Kept 30 days, for `/stats`.                                                                                                       |
 | `runs`           | One row per check run (counts, requests, duration, oldest check age); the latest 200 are kept.                                                                                                                                 |
+| `daily_stats`    | One row per Europe/Vilnius day (`day`, YYYY-MM-DD): totals of new users, watches created and notifications sent, for `/stats`. Counts only, no chat id; kept.                                                                 |
 | `settings`       | Small flags: `checks_paused`, `check_lock`, outage and stale-alert state, dev simulation flags.                                                                                                                               |
 | `ref_cache`      | Municipalities, professions and per-institution doctor lists as fetched JSON; refreshed after 24 h.                                                                                                                           |
 | `institutions`   | Compact copy of the public institutions list (id, name, address, municipality).                                                                                                                                               |
