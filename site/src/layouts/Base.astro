@@ -10,6 +10,7 @@ import inter700 from "../assets/fonts/inter-700.woff2?url";
 interface Props {
   title?: string;
   description?: string;
+  noindex?: boolean;
 }
 
 const {
@@ -41,7 +42,7 @@ const fontCss = (
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="theme-color" content="#0A4A63" />
-    <link rel="canonical" href={canonical} />
+    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
