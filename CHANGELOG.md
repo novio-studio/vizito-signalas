@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0](https://github.com/novio-studio/vizito-signalas/compare/v0.1.0...v0.2.0) (2026-11-30)
+
+
+### Features
+
+* **bot:** ask for consent before the first watch ([22c1ac4](https://github.com/novio-studio/vizito-signalas/commit/22c1ac4f2cb8968001e585ee624df3192ff728eb))
+* **dev:** add demo data routes for screenshots ([8f1e090](https://github.com/novio-studio/vizito-signalas/commit/8f1e090daad0526cdb2d96e8fd4658a6f3de1465))
+* **site:** add website skeleton with header and hero ([f91607d](https://github.com/novio-studio/vizito-signalas/commit/f91607d892e4c82326e730f9df0e9d269806cca1))
+
+
+### Bug Fixes
+
+* **dev:** create demo watches with the same labels as the wizard ([22afa73](https://github.com/novio-studio/vizito-signalas/commit/22afa73d7d5a02f6b5b03d4477408fbb4abdb171))
+
+
+### Documentation
+
+* add demo GIF to README ([c4c27cf](https://github.com/novio-studio/vizito-signalas/commit/c4c27cf289c774069b0281e5c1278112c2491760))
+* add Ko-fi support link to README, FUNDING and help text ([86d1ac0](https://github.com/novio-studio/vizito-signalas/commit/86d1ac0ba250c7e2fb6ee95efbcbe8c53f276214))
+* add logo and social preview image ([ab3e605](https://github.com/novio-studio/vizito-signalas/commit/ab3e605c5fcad711b7a5998eaba8a09a3d4bf92b))
+* add screenshots to README ([9111fca](https://github.com/novio-studio/vizito-signalas/commit/9111fca39f7000f9f6c76d68c95b3af2a1b0bcaa))
+* show README screenshots two per row ([c68d9a5](https://github.com/novio-studio/vizito-signalas/commit/c68d9a56cac60cd039f229dd59db56812aa421dc))
+* update watch list and expiry screenshots ([496247a](https://github.com/novio-studio/vizito-signalas/commit/496247a640d64802374b64fafacdb253225eda96))
+
 ## 0.1.0 (2026-11-22)
 
 
