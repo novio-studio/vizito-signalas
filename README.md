@@ -142,7 +142,7 @@ and sends each watch one digest with the earliest new slots.
 It stays polite to e.sveikata by design: a run makes at most 40 outgoing requests (Telegram messages
 included) and at most 4 at a time; a summary that has not changed since the last check skips its calendar and
 slot calls for up to an hour; a search that gets HTTP 429 or 503 backs off for 30 minutes; and every request
-identifies the bot with a `User-Agent` that links to this repository. Details are in
+identifies the bot with a `User-Agent` that names the site and a contact email. Details are in
 [docs/architecture.md](docs/architecture.md).
 
 ## Try it

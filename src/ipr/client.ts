@@ -1,7 +1,7 @@
 import { BudgetExceededError } from "../budget";
 
 export const IPR_ORIGIN = "https://ipr.esveikata.lt";
-const USER_AGENT = "VizitoSignalas/0.1 (+https://github.com/novio-studio/vizito-signalas)";
+const USER_AGENT = "VizitoSignalas/1.0 (+https://vizitosignalas.lt; labas@vizitosignalas.lt)";
 const TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
