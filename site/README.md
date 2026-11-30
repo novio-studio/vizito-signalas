@@ -25,8 +25,8 @@ npm run preview  # serves dist/ locally
 
 ## Search engines
 
-Until the public launch the site is hidden from search engines in three places: the `robots` meta tag in
-`Base.astro`, `public/robots.txt` and the `X-Robots-Tag` header in `public/_headers`. Remove all three at launch.
+The site is indexed by search engines: `public/robots.txt` allows all crawlers and points to
+`public/sitemap.xml`.
 
 `public/_headers` also sets the security headers (Content-Security-Policy, Referrer-Policy,
 X-Content-Type-Options, Permissions-Policy) that Cloudflare adds to every response.
