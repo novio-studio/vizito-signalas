@@ -122,6 +122,7 @@ Taip. Pirmame žingsnyje pasirinkite „🧒 Vaikui“.
 ## Parama
 
 Botas nemokamas. Parama per [Ko-fi](https://ko-fi.com/noviostudio) padeda padengti serverio ir domeno išlaidas.
+Projektą taip pat galite paremti per [GitHub Sponsors](https://github.com/sponsors/northlamp).
 
 ## Autorius
 

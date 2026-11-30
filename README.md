@@ -210,6 +210,7 @@ Ideas and feedback are welcome in [issues](https://github.com/novio-studio/vizit
 ## Support
 
 The bot is free to use. Tips via [Ko-fi](https://ko-fi.com/noviostudio) help cover server and domain costs.
+You can also sponsor the project through [GitHub Sponsors](https://github.com/sponsors/northlamp).
 
 ## Contributing
 
