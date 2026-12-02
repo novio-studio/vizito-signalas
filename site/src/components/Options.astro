@@ -1,110 +1,54 @@
 ---
-// Outline icons from Tabler Icons (MIT, https://tabler.io/icons):
-// stethoscope, map-pin, clipboard-list, calendar-event (twice; "Nuo kada" adds an arrow), stack-2.
 const options = [
   {
-    title: "Gydytoją",
-    text: "Specialybę arba konkretų gydytoją (paieška pagal pavardę pasirinktoje įstaigoje). Paieškos suaugusiems ir vaikams – atskiros.",
-    icon: [
-      "M6 4h-1a2 2 0 0 0 -2 2v3.5h0a5.5 5.5 0 0 0 11 0v-3.5a2 2 0 0 0 -2 -2h-1",
-      "M8 15a6 6 0 1 0 12 0v-3",
-      "M11 3v2",
-      "M6 3v2",
-      "M16 10a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
-    ],
+    title: "Gydytojas",
+    text: "Specialybė arba konkretus gydytojas (paieška pagal pavardę pasirinktoje įstaigoje). Suaugusiems ir vaikams – atskirai.",
   },
   {
-    title: "Vietą",
-    text: "Savivaldybę, o joje – konkrečią įstaigą (prie kiekvienos matysite artimiausią laisvą laiką) arba bet kurią.",
-    icon: [
-      "M9 11a3 3 0 1 0 6 0a3 3 0 0 0 -6 0",
-      "M17.657 16.657l-4.243 4.243a2 2 0 0 1 -2.827 0l-4.244 -4.243a8 8 0 1 1 11.314 0z",
-    ],
+    title: "Vieta",
+    text: "Savivaldybė, o joje – konkreti įstaiga (prie kiekvienos matysite artimiausią laisvą laiką) arba bet kuri.",
+  },
+  { title: "Paslauga", text: "Jei įstaiga siūlo kelias, pasirinksite reikiamą." },
+  {
+    title: "Nuo kada ir iki kada",
+    text: "Nuo dabar, po 2 dienų, po savaitės arba savo data; iki – bet kada, per 2 savaites, mėnesį, 3 mėnesius arba savo data.",
   },
   {
-    title: "Paslaugą",
-    text: "Jei įstaiga siūlo kelias, pasirinksite reikiamą.",
-    icon: [
-      "M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2",
-      "M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2",
-      "M9 12l.01 0",
-      "M13 12l2 0",
-      "M9 16l.01 0",
-      "M13 16l2 0",
-    ],
+    title: "Aiškūs pranešimai",
+    text: "Iki 5 artimiausių naujų laikų vienoje žinutėje, sugrupuota pagal dieną, prie kiekvieno – mygtukas „Registruotis“. Pažymima, jei reikia siuntimo ar vizitas mokamas.",
   },
   {
-    title: "Iki kada",
-    text: "Bet kada, per 2 savaites, per mėnesį, per 3 mėnesius arba savo datą.",
-    icon: [
-      "M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12z",
-      "M16 3l0 4",
-      "M8 3l0 4",
-      "M4 11l16 0",
-      "M8 15h2v2h-2z",
-    ],
+    title: "„Netinka – ieškoti toliau“",
+    text: "Pirmiausia botas praneša apie ankstesnius laikus. Paspaudę šį mygtuką gausite žinutę apie kiekvieną naujai atsiradusį laiką savo laikotarpyje.",
   },
+  { title: "Iki 3 stebėjimų", text: "Kiekvieną galite pristabdyti, vėl įjungti ar ištrinti." },
   {
-    title: "Nuo kada",
-    text: "Nuo dabar, po 2 dienų, po savaitės arba nuo savo datos. Ankstesnių laikų botas nesiųs.",
-    icon: [
-      "M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12z",
-      "M16 3l0 4",
-      "M8 3l0 4",
-      "M4 11l16 0",
-      "M8 16h7",
-      "M13 14l2 2l-2 2",
-    ],
-  },
-  {
-    title: "Kelis stebėjimus",
-    text: "Iki 3 vienu metu. Kiekvieną galite pristabdyti, vėl įjungti ar ištrinti.",
-    icon: ["M12 4l-8 4l8 4l8 -4l-8 -4", "M4 12l8 4l8 -4", "M4 16l8 4l8 -4"],
+    title: "Pratęsimas",
+    text: "Pasibaigus terminui gausite trumpą santrauką ir mygtuką „Stebėti dar mėnesį“.",
   },
 ];
 ---
 
-<section id="galimybes" aria-labelledby="galimybes-title" class="bg-page">
-  <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
-    <h2
-      id="galimybes-title"
-      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-heading sm:text-[2.5rem]"
-    >
-      Ką galite pasirinkti
-    </h2>
+<section
+  id="galimybes"
+  aria-labelledby="galimybes-title"
+  class="mx-auto max-w-[1240px] px-5 py-20 sm:px-8 lg:py-28"
+>
+  <h2
+    id="galimybes-title"
+    class="text-[clamp(2rem,3.6vw,3.25rem)] leading-[1.05] font-extrabold tracking-[-0.03em] text-heading"
+  >
+    Tiksliai tai, ko ieškote
+  </h2>
 
-    <ul
-      role="list"
-      class="mx-auto mt-10 grid max-w-4xl list-none gap-x-12 gap-y-8 md:grid-cols-2 lg:mt-14 lg:gap-y-10"
-    >
-      {
-        options.map((option) => (
-          <li class="flex gap-4">
-            <svg
-              class="mt-0.5 size-7 shrink-0 text-link"
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              focusable="false"
-            >
-              {option.icon.map((d) => (
-                <path d={d} />
-              ))}
-            </svg>
-            <div>
-              <h3 class="text-[1.25rem] leading-[1.3] font-bold text-heading">
-                {option.title}
-              </h3>
-              <p class="mt-2 text-body">{option.text}</p>
-            </div>
-          </li>
-        ))
-      }
-    </ul>
-  </div>
+  <ul role="list" class="mt-12 grid list-none gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    {
+      options.map((option) => (
+        <li class="rounded-[18px] border border-line p-7">
+          <h3 class="text-[1.1875rem] leading-[1.3] font-bold text-heading">{option.title}</h3>
+          <p class="mt-2 text-[1rem] leading-[1.6] text-body">{option.text}</p>
+        </li>
+      ))
+    }
+  </ul>
 </section>

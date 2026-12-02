@@ -19,9 +19,10 @@ npm run preview  # serves dist/ locally
 - Pages are in `src/pages/`, the shared layout in `src/layouts/Base.astro`, sections in `src/components/`.
 - Design tokens (colors, font, base size) are in the `@theme` block of `src/styles/global.css`.
 - Static files in `public/` are copied to the site root as they are. `logo.svg`, `favicon.ico`,
-  `apple-touch-icon.png`, `og.png`, `demo.mp4` and `demo-poster.webp` are the brand and demo assets.
-- The Inter font is self-hosted from `@fontsource/inter` (latin and latin-ext, weights 400/600/700). The page
-  makes no requests to other domains; keep it that way, the Content-Security-Policy blocks them.
+  `apple-touch-icon.png` and `og.png` are the brand assets.
+- The Manrope variable font is self-hosted from `@fontsource-variable/manrope` (latin and latin-ext subsets
+  only, set up in `src/layouts/Base.astro`). The page makes no requests to other domains; keep it that way,
+  the Content-Security-Policy blocks them.
 
 ## Search engines
 

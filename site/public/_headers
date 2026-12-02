@@ -10,12 +10,6 @@
 /shots/*
   Cache-Control: public, max-age=604800
 
-/demo.mp4
-  Cache-Control: public, max-age=604800
-
-/demo-poster.webp
-  Cache-Control: public, max-age=604800
-
 /logo.svg
   Cache-Control: public, max-age=604800
 
