@@ -226,6 +226,7 @@ describe("new watch wizard", () => {
     await press("w:in:" + KK);
     expect(net.last.text).toContain("Iki kada");
     await press("w:un:14d");
+    await press("w:fr:now");
     expect(net.last.text).toContain("👤 Kam: suaugusiam");
     expect(net.last.text).toContain("🩺 Gydytojas: Akių gydytojas");
     expect(net.last.text).toContain("📍 Vieta: Kauno m.");
@@ -260,6 +261,45 @@ describe("new watch wizard", () => {
     expect(texts.watchLabel({ id: 1, criteria_json: watch!.criteria_json })).toBe("Akių gydytojas · Kauno klinikos");
   });
 
+  it("'Nuo kada': quick choices that fit the until date, a typed date checked against it, saved and shown", async () => {
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221228");
+    await press("w:mu:6");
+    await press("w:in:" + KK);
+    await press("w:un:14d"); // until 2026-12-05
+    expect(net.last.text).toContain("6 žingsnis iš 7");
+    expect(net.last.text).toContain("Nuo kada jums tiktų vizitas?");
+    expect(buttons(net.last).map((b) => b.text)).toEqual(["Nuo dabar", "Po 2 dienų", "Po savaitės", "✏️ Savo data", "⬅️ Atgal", "✖️ Atšaukti"]);
+
+    await press("w:fr:2d");
+    expect(net.last.text).toContain("🗓️ Nuo: 2026 m. lapkričio 23 d.");
+    await press("w:back");
+    await press("w:fr:type");
+    await say("2026-12-09");
+    wizardMessageId = (await state())!.message_id;
+    expect(net.last.text).toContain("Ši data vėlesnė nei „Iki“ data (2026 m. gruodžio 5 d.)");
+    await say("gruodžio 3");
+    wizardMessageId = (await state())!.message_id;
+    expect(net.last.text).toContain("🗓️ Nuo: 2026 m. gruodžio 3 d.\n🗓️ Iki: 2026 m. gruodžio 5 d.");
+    await press("w:ok");
+    expect(await row("SELECT start_date, until_date FROM watches")).toEqual({ start_date: "2026-12-03", until_date: "2026-12-05" });
+    expect(texts.periodLine("2026-12-03", "2026-12-05")).toBe("🗓️ Nuo 2026 m. gruodžio 3 d. iki 2026 m. gruodžio 5 d.");
+
+    // A close until date hides the choices that would start after it.
+    await start();
+    await press("w:who:a");
+    await press("w:sp:221228");
+    await press("w:mu:6");
+    await press("w:in:" + KK);
+    await press("w:un:type");
+    await say("2026-11-22");
+    wizardMessageId = (await state())!.message_id;
+    expect(buttons(net.last).map((b) => b.text)).toEqual(["Nuo dabar", "✏️ Savo data", "⬅️ Atgal", "✖️ Atšaukti"]);
+    await press("w:fr:now");
+    expect(net.last.text).toContain("🗓️ Nuo: dabar");
+  });
+
   it("child + any institution + any date; earliest time includes children's services", async () => {
     await start();
     await press("w:who:c");
@@ -269,6 +309,7 @@ describe("new watch wizard", () => {
     await press("w:in:any");
     await press("w:sv:any");
     await press("w:un:any");
+    await press("w:fr:now");
     expect(net.last.text).toContain("👤 Kam: vaikui");
     expect(net.last.text).toContain("🏥 Įstaiga: bet kuri");
     expect(net.last.text).toContain("🗓️ Iki: bet kada");
@@ -293,6 +334,7 @@ describe("new watch wizard", () => {
     await press("w:in:any");
     await press("w:sv:any");
     await press("w:un:3m");
+    await press("w:fr:now");
     expect(net.last.text).toContain("🗓️ Iki: 2027 m. vasario 21 d.");
     await press("w:ok");
     expect(net.tg("editMessageText").pop().text).toContain("Laisvų laikų dabar nėra.");
@@ -388,6 +430,8 @@ describe("new watch wizard", () => {
     expect(net.last.text).toContain("Ši data jau praėjo.");
     await say("Gruodzio 14 d.");
     wizardMessageId = (await state())!.message_id;
+    expect(net.last.text).toContain("Nuo kada jums tiktų vizitas?");
+    await press("w:fr:now");
     expect(net.last.text).toContain("🗓️ Iki: 2026 m. gruodžio 14 d.");
     await press("w:ok");
     const watch = await row<{ criteria_json: string; until_date: string }>("SELECT criteria_json, until_date FROM watches");
@@ -571,6 +615,7 @@ describe("wizard specialties and clinic names", () => {
     await press("w:in:any");
     await press("w:sv:any");
     await press("w:un:any");
+    await press("w:fr:now");
     expect(net.last.text).toContain("🩺 Gydytojas: Vaikų kardiologas");
     await press("w:ok");
     const criteria = JSON.parse((await row<{ criteria_json: string }>("SELECT criteria_json FROM watches"))!.criteria_json);
@@ -654,7 +699,7 @@ describe("wizard loading feedback", () => {
     expect(methods.slice(0, 3)).toEqual(["answerCallbackQuery", "editMessageText", "ipr"]);
     const placeholder = calls[1]!.body;
     expect(placeholder).toMatchObject({ message_id: wizardMessageId, reply_markup: { inline_keyboard: [] } });
-    expect(placeholder.text).toBe("<b>➕ Naujas stebėjimas</b> · 4 žingsnis iš 7\n\n" + LOADING_SLOTS);
+    expect(placeholder.text).toBe("<b>➕ Naujas stebėjimas</b> · 4 žingsnis iš 8\n\n" + LOADING_SLOTS);
     expect(methods[methods.length - 1]).toBe("editMessageText");
     expect(calls[calls.length - 1]!.body.text).toContain("Kurioje gydymo įstaigoje?");
   });
@@ -683,11 +728,12 @@ describe("wizard loading feedback", () => {
     await press("w:in:any");
     await press("w:sv:any");
     await press("w:un:any");
+    await press("w:fr:now");
     const from = net.calls.length;
     await press("w:ok");
     const calls = tgSince(from);
     expect(calls[0]![0]).toBe("answerCallbackQuery");
-    expect(calls[1]).toEqual(["editMessageText", "<b>➕ Naujas stebėjimas</b> · 6 žingsnis iš 6\n\n" + LOADING_SAVE]);
+    expect(calls[1]).toEqual(["editMessageText", "<b>➕ Naujas stebėjimas</b> · 7 žingsnis iš 7\n\n" + LOADING_SAVE]);
     expect(calls[2]![1]).toContain("Stebiu!");
   });
 });
@@ -740,11 +786,11 @@ describe("watch a specific doctor", () => {
 
     await press("w:spd");
     expect(net.last.text).toContain("Kuriame mieste");
-    expect(net.last.text).toContain("3 žingsnis iš 7");
+    expect(net.last.text).toContain("3 žingsnis iš 8");
     await press("w:mu:6");
     expect(net.ipr("/api/searches/appointments/times")).toHaveLength(0);
     expect(net.last.text).toContain("Parašykite gydymo įstaigos pavadinimą ar jo dalį");
-    expect(net.last.text).toContain("4 žingsnis iš 7");
+    expect(net.last.text).toContain("4 žingsnis iš 8");
 
     await say("klinikos");
     wizardMessageId = (await state())!.message_id;
@@ -752,20 +798,21 @@ describe("watch a specific doctor", () => {
     expect(buttons(net.last).filter((b) => b.callback_data.startsWith("w:di:")).length).toBeLessThanOrEqual(8);
     await press("w:di:" + KK);
     expect(net.last.text).toContain("Parašykite gydytojo pavardę ar jos dalį");
-    expect(net.last.text).toContain("5 žingsnis iš 7");
+    expect(net.last.text).toContain("5 žingsnis iš 8");
     expect(net.ipr("/api/searchesNew/specialists")).toHaveLength(0); // fetched only when a name is typed
 
     expect(await search("jonai")).toEqual(["Jonas Jonaitis"]);
     expect(buttonFor(net.last, "Jonas Jonaitis")!.callback_data).toBe(`w:dr:${JONAITIS}`);
     await press(`w:dr:${JONAITIS}`);
     expect(net.last.text).toContain("Iki kada");
-    expect(net.last.text).toContain("6 žingsnis iš 7");
+    expect(net.last.text).toContain("6 žingsnis iš 8");
     await press("w:back");
     expect(net.last.text).toContain("Parašykite gydytojo pavardę");
     await search("Jonaitis");
     await press(`w:dr:${JONAITIS}`);
     await press("w:un:any");
-    expect(net.last.text).toContain("7 žingsnis iš 7");
+    await press("w:fr:now");
+    expect(net.last.text).toContain("8 žingsnis iš 8");
     expect(net.last.text).toContain("👨‍⚕️ Gydytojas: Jonas Jonaitis");
     expect(net.last.text).toContain("🏥 Įstaiga: Kauno klinikos");
     expect(net.last.text).toContain("👤 Kam: suaugusiam");
@@ -852,6 +899,7 @@ describe("watch a specific doctor", () => {
     await search("jonai");
     await press(`w:dr:${JONAITIS}`);
     await press("w:un:any");
+    await press("w:fr:now");
     await press("w:ok");
     expect(net.tg("editMessageText").pop().text).toBe(`✅ <b>Stebiu!</b>\nJonas Jonaitis · Kauno klinikos\n${DOCTOR_NO_SLOTS}`);
     expect(net.tg("sendMessage").pop().reply_markup).toEqual(texts.MENU);
@@ -866,6 +914,7 @@ describe("watch a specific doctor", () => {
     await search("jonai");
     await press(`w:dr:${JONAITIS}`);
     await press("w:un:any");
+    await press("w:fr:now");
     expect(net.last.text).toContain("👤 Kam: vaikui");
     await press("w:ok");
     expect(net.tg("editMessageText").pop().text).toContain("Šiuo metu artimiausias laikas – 2026 m. gruodžio 1 d. 09:00.");
@@ -1016,6 +1065,7 @@ describe("search refinement and paging", () => {
     await press("w:in:any");
     await press("w:sv:any");
     await press("w:un:any");
+    await press("w:fr:now");
     await press("w:ok");
     expect(net.tg("editMessageText").pop().text.split("\n").slice(0, 2)).toEqual(["✅ <b>Stebiu!</b>", "Neurologas · Kauno m."]);
   });
@@ -1054,7 +1104,7 @@ describe("healthcare service step", () => {
   it("several services: date first, general consultation first; the title names the chosen service", async () => {
     await toInstitution();
     await press("w:in:" + KK);
-    expect(net.last.text).toContain("5 žingsnis iš 7");
+    expect(net.last.text).toContain("5 žingsnis iš 8");
     expect(net.last.text).toContain("Kokios paslaugos reikia?");
     expect(net.last.text).toContain(SERVICE_HELP);
     expect(net.last.text).not.toContain("Visoms paslaugoms");
@@ -1065,12 +1115,13 @@ describe("healthcare service step", () => {
       ["✅ Bet kuri paslauga", "w:sv:any"],
     ]);
     await press("w:sv:0");
-    expect(net.last.text).toContain("6 žingsnis iš 7");
+    expect(net.last.text).toContain("6 žingsnis iš 8");
     await press("w:back");
     expect(net.last.text).toContain("Kokios paslaugos reikia?");
     await press("w:sv:0");
     await press("w:un:any");
-    expect(net.last.text).toContain("7 žingsnis iš 7");
+    await press("w:fr:now");
+    expect(net.last.text).toContain("8 žingsnis iš 8");
     expect(net.last.text).toContain("🔬 Paslauga: Bendra konsultacija");
     await press("w:ok");
     expect(await savedCriteria()).toMatchObject({ organizationId: KK, healthcareServiceIds: [32], serviceLabel: "Bendra konsultacija", label: "Kardiologas" });
@@ -1086,6 +1137,7 @@ describe("healthcare service step", () => {
     await press("w:in:" + KK);
     await press("w:sv:1");
     await press("w:un:any");
+    await press("w:fr:now");
     await press("w:ok");
     const title = net.tg("editMessageText").pop().text.split("\n")[1];
     expect(title).toMatch(/^Kardiologas \(elektrofiziologija: .*…\) · Kauno klinikos$/);
@@ -1109,6 +1161,7 @@ describe("healthcare service step", () => {
     await press("w:in:" + KK);
     await press("w:sv:any");
     await press("w:un:any");
+    await press("w:fr:now");
     expect(net.last.text).toContain("🔬 Paslauga: bet kuri");
     await press("w:ok");
     const criteria = await savedCriteria();
@@ -1119,19 +1172,21 @@ describe("healthcare service step", () => {
     expect(done).toContain("2026 m. gruodžio 17 d. 09:00");
   });
 
-  it("one service only (adult and general variants count as one): the step is skipped, 6 steps", async () => {
+  it("one service only (adult and general variants count as one): the step is skipped, 7 steps", async () => {
     await toInstitution([
       { org: 555, name: "Šančių šeimos klinika", service: "Kardiologija", serviceId: 34, earliest: lt("2026-12-01T08:00") },
       { org: 555, name: "Šančių šeimos klinika", service: "Kardiologija (Suaugusiems)", serviceId: 36, earliest: lt("2026-12-02T08:00") },
     ]);
     await press("w:in:555");
     expect(net.last.text).toContain("Iki kada");
-    expect(net.last.text).toContain("5 žingsnis iš 6");
+    expect(net.last.text).toContain("5 žingsnis iš 7");
     await press("w:back");
     expect(net.last.text).toContain("Kurioje gydymo įstaigoje?");
     await press("w:in:555");
     await press("w:un:any");
-    expect(net.last.text).toContain("6 žingsnis iš 6");
+    expect(net.last.text).toContain("6 žingsnis iš 7");
+    await press("w:fr:now");
+    expect(net.last.text).toContain("7 žingsnis iš 7");
     expect(net.last.text).toContain("🔬 Paslauga: bet kuri");
     await press("w:ok");
     expect((await savedCriteria()).healthcareServiceIds).toBeNull();
@@ -1152,7 +1207,7 @@ describe("healthcare service step", () => {
     wizardMessageId = (await state())!.message_id;
     await press("w:dr:7");
     expect(net.last.text).toContain("Iki kada");
-    expect(net.last.text).toContain("6 žingsnis iš 7");
+    expect(net.last.text).toContain("6 žingsnis iš 8");
   });
 
   it("pages services 8 per page", async () => {
@@ -1164,6 +1219,7 @@ describe("healthcare service step", () => {
     expect(serviceButtons().map((b) => b.text)).toEqual(["nuo gruod. 9 d. · Kardiologija (Tyrimas 8)", "nuo gruod. 10 d. · Kardiologija (Tyrimas 9)", "✅ Bet kuri paslauga"]);
     await press("w:sv:9");
     await press("w:un:any");
+    await press("w:fr:now");
     expect(net.last.text).toContain("🔬 Paslauga: Kardiologija (Tyrimas 9)");
   });
 
@@ -1179,6 +1235,7 @@ describe("healthcare service step", () => {
     ]);
     await press("w:sv:2");
     await press("w:un:any");
+    await press("w:fr:now");
     await press("w:ok");
     expect((await savedCriteria()).healthcareServiceIds).toEqual([31, 35]);
   });
@@ -1189,6 +1246,7 @@ describe("healthcare service step", () => {
       await press("w:in:" + KK);
       await press(service);
       await press(until);
+      await press("w:fr:now");
       await press("w:ok");
     }
     const count = async () => (await row<{ n: number }>("SELECT COUNT(*) AS n FROM watches"))!.n;

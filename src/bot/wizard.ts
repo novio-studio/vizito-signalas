@@ -36,9 +36,11 @@ export type Step =
   | "doctor"
   | "until"
   | "until_date"
+  | "from"
+  | "from_date"
   | "confirm";
 
-const TYPING_STEPS: readonly Step[] = ["specialty_search", "municipality_search", "institution_search", "doctor_institution", "doctor", "until_date"];
+const TYPING_STEPS: readonly Step[] = ["specialty_search", "municipality_search", "institution_search", "doctor_institution", "doctor", "until_date", "from_date"];
 
 const PREVIOUS: Record<Step, Step | null> = {
   who: null,
@@ -53,7 +55,9 @@ const PREVIOUS: Record<Step, Step | null> = {
   doctor: "doctor_institution",
   until: "institution",
   until_date: "until",
-  confirm: "until",
+  from: "until",
+  from_date: "from",
+  confirm: "from",
 };
 
 function previousStep(step: Step, data: WizardData): Step | null {
@@ -75,18 +79,20 @@ const STEP_NUMBER: Record<Step, number> = {
   doctor: 5,
   until: 6,
   until_date: 6,
-  confirm: 7,
+  from: 7,
+  from_date: 7,
+  confirm: 8,
 };
 
 /**
- * Both branches have 7 steps (specialty: institution, then service; doctor: institution, then doctor).
- * When the service step was skipped (one service only), the specialty branch counts 6.
+ * Both branches have 8 steps (specialty: institution, then service; doctor: institution, then doctor).
+ * When the service step was skipped (one service only), the specialty branch counts 7.
  */
 function stepNumber(step: Step, data: WizardData): [number, number] {
-  if (data.byDoctor) return [step === "doctor" ? 5 : STEP_NUMBER[step], 7];
+  if (data.byDoctor) return [step === "doctor" ? 5 : STEP_NUMBER[step], 8];
   const skipped = data.services !== undefined && data.services.length <= 1;
-  if (skipped && STEP_NUMBER[step] > 5) return [STEP_NUMBER[step] - 1, 6];
-  return [STEP_NUMBER[step], 7];
+  if (skipped && STEP_NUMBER[step] > 5) return [STEP_NUMBER[step] - 1, 7];
+  return [STEP_NUMBER[step], 8];
 }
 
 interface Specialty {
@@ -167,6 +173,8 @@ export interface WizardData {
   organizationId?: number | null;
   organizationName?: string;
   untilDate?: string | null;
+  /** YYYY-MM-DD: the first day a visit suits; null/undefined = from now. */
+  startDate?: string | null;
   /** Doctor branch: watch one specialist in organizationId. */
   byDoctor?: boolean;
   specialistId?: number;
@@ -402,7 +410,25 @@ function untilText(data: WizardData): string {
   return data.untilDate ? longIsoDate(data.untilDate) : "bet kada";
 }
 
-function render(step: Step, data: WizardData): { text: string; markup: ReplyMarkup } {
+/** Value for the "Nuo:" line: "2026 m. gruodžio 5 d." or "dabar". */
+function fromText(data: WizardData): string {
+  return data.startDate ? longIsoDate(data.startDate) : "dabar";
+}
+
+/** "Nuo kada" quick choices: [callback arg, button text, days from today]; "now" first. */
+const FROM_CHOICES: [string, string, number][] = [
+  ["2d", "Po 2 dienų", 2],
+  ["7d", "Po savaitės", 7],
+];
+
+/** Quick start choices that still fit before the until date. */
+function fromChoices(data: WizardData, today: string): [string, string, string][] {
+  return FROM_CHOICES.map(([arg, text, days]) => [arg, text, addDays(today, days)] as [string, string, string]).filter(
+    ([, , date]) => !data.untilDate || date <= data.untilDate,
+  );
+}
+
+function render(step: Step, data: WizardData, today: string): { text: string; markup: ReplyMarkup } {
   const rows: InlineKeyboardButton[][] = [];
   let body = "";
   const found = data.found ?? [];
@@ -538,6 +564,15 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
       body = `Parašykite datą, iki kurios jums tiktų vizitas, ir išsiųskite žinutę.\n${DATE_HELP}`;
       break;
 
+    case "from":
+      body = "Nuo kada jums tiktų vizitas?\nPranešiu tik apie laikus nuo šios dienos.";
+      rows.push([btn("Nuo dabar", "w:fr:now")], ...fromChoices(data, today).map(([arg, text]) => [btn(text, `w:fr:${arg}`)]), [btn("✏️ Savo data", "w:fr:type")]);
+      break;
+
+    case "from_date":
+      body = `Parašykite datą, nuo kurios jums tiktų vizitas, ir išsiųskite žinutę.\n${DATE_HELP}`;
+      break;
+
     case "confirm":
       body = [
         "<b>Patikrinkite, ar viskas teisingai:</b>",
@@ -551,6 +586,7 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
               `🏥 Įstaiga: ${data.organizationId != null ? escapeHtml(shortOrganization(data.organizationName ?? "")) : "bet kuri"}`,
               `🔬 Paslauga: ${data.healthcareServiceIds?.length ? escapeHtml(data.serviceLabel ?? "") : "bet kuri"}`,
             ]),
+        `🗓️ Nuo: ${fromText(data)}`,
         `🗓️ Iki: ${untilText(data)}`,
       ].join("\n");
       rows.push([btn("✅ Pradėti stebėti", "w:ok")]);
@@ -566,7 +602,7 @@ function render(step: Step, data: WizardData): { text: string; markup: ReplyMark
 
 /** Shows a step: edits the wizard message in place, or (after the user typed something) replaces it with a new one at the bottom. */
 async function show(w: WizardCtx, chatId: number, state: State | null, step: Step, data: WizardData, fresh = false): Promise<void> {
-  const view = render(step, data);
+  const view = render(step, data, vilniusDate(w.now));
   let messageId = state?.messageId ?? null;
   if (fresh || messageId === null) {
     if (messageId !== null) await w.api.delete(chatId, messageId);
@@ -616,7 +652,7 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
   const data: WizardData = { ...state.data, foundPage: 0 };
   await w.api.typing(chatId);
   // Searches may call e.sveikata or scan a list: show "⏳ Ieškau…" at the bottom first, then the result in its place.
-  if (state.step !== "until_date") await loading(w, chatId, state, state.step, LOADING_SEARCH, true);
+  if (state.step !== "until_date" && state.step !== "from_date") await loading(w, chatId, state, state.step, LOADING_SEARCH, true);
 
   switch (state.step) {
     case "specialty_search": {
@@ -693,6 +729,26 @@ export async function wizardText(w: WizardCtx, chatId: number, text: string): Pr
         return true;
       }
       data.untilDate = parsed.date;
+      // A start date after the new until date no longer fits.
+      if (data.startDate && data.startDate > parsed.date) data.startDate = null;
+      await show(w, chatId, state, "from", data, true);
+      return true;
+    }
+    case "from_date": {
+      const today = vilniusDate(w.now);
+      const parsed = parseUntilDate(text, today);
+      if ("error" in parsed || (data.untilDate && parsed.date > data.untilDate)) {
+        data.notice =
+          "error" in parsed
+            ? parsed.error === "past"
+              ? `Ši data jau praėjo. Parašykite šiandienos arba vėlesnę datą. ${DATE_HELP}`
+              : `Nesupratau datos. ${DATE_HELP}`
+            : `Ši data vėlesnė nei „Iki“ data (${longIsoDate(data.untilDate!)}). Parašykite ankstesnę datą.`;
+        await show(w, chatId, state, "from_date", data, true);
+        return true;
+      }
+      // Today is the same as "from now".
+      data.startDate = parsed.date > today ? parsed.date : null;
       await show(w, chatId, state, "confirm", data, true);
       return true;
     }
@@ -944,6 +1000,20 @@ export async function wizardCallback(w: WizardCtx, chatId: number, messageId: nu
       const until: Record<string, string | null> = { any: null, "14d": addDays(today, 14), "1m": addMonths(today, 1), "3m": addMonths(today, 3) };
       if (!(arg in until)) return;
       d.untilDate = until[arg]!;
+      if (d.startDate && d.untilDate && d.startDate > d.untilDate) d.startDate = null;
+      return go("from");
+    }
+
+    case "fr": {
+      if (state.step !== "from") return;
+      if (arg === "type") return go("from_date");
+      if (arg === "now") {
+        d.startDate = null;
+        return go("confirm");
+      }
+      const choice = fromChoices(d, vilniusDate(w.now)).find(([value]) => value === arg);
+      if (!choice) return go("from");
+      d.startDate = choice[2];
       return go("confirm");
     }
 
@@ -1061,7 +1131,7 @@ async function finish(w: WizardCtx, chatId: number, messageId: number, d: Wizard
     return w.api.edit(chatId, messageId, CONSENT_TEXT, consentButtons());
   }
   const criteria = criteriaFromWizard(d);
-  const duplicate = await findDuplicateWatch(w.db, chatId, criteria, d.untilDate ?? null);
+  const duplicate = await findDuplicateWatch(w.db, chatId, criteria, d.untilDate ?? null, d.startDate ?? null);
   if (duplicate) {
     await clear(w.db, chatId);
     await w.api.edit(chatId, messageId, DUPLICATE_WATCH);
@@ -1069,7 +1139,7 @@ async function finish(w: WizardCtx, chatId: number, messageId: number, d: Wizard
   }
   let watchId: number;
   try {
-    watchId = await createWatch(w.db, { chatId, criteria, untilDate: d.untilDate ?? null }, w.now);
+    watchId = await createWatch(w.db, { chatId, criteria, untilDate: d.untilDate ?? null, startDate: d.startDate ?? null }, w.now);
   } catch (error) {
     if (!(error instanceof WatchLimitError)) throw error;
     await clear(w.db, chatId);
@@ -1085,8 +1155,10 @@ async function finish(w: WizardCtx, chatId: number, messageId: number, d: Wizard
     await w.api.edit(chatId, messageId, lines.join("\n"));
     return w.api.send(chatId, "Pasirinkite, ką norite daryti toliau, meniu apačioje 👇", MENU);
   }
+  const startsAt = d.startDate ? vilniusMidnight(d.startDate) : null;
   if (earliest === null) lines.push("Laisvų laikų dabar nėra.");
-  else if (earliest !== undefined) {
+  // The earliest time known here is before the chosen start: the first one after it is not known yet.
+  else if (earliest !== undefined && !(startsAt !== null && earliest < startsAt)) {
     if (d.untilDate && earliest > vilniusEndOfDay(d.untilDate)) {
       lines.push(`Laisvų laikų iki jūsų pasirinktos datos dabar nėra (artimiausias – ${longDateTime(earliest)}).`);
     } else {

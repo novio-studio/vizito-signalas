@@ -128,10 +128,10 @@ describe("messages", () => {
     expect(texts.START_TEXT).toContain("Užsiregistruoti reikės jums patiems e.sveikata svetainėje – aš tik pranešu, kad laikas atsirado.");
     expect(texts.HELP_TEXT).toContain(`<b>❓ Kaip tai veikia</b>
 
-• Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir iki kada jums tinka vizitas.
-• Laisvų laikų e.sveikata ieškau kas 15 minučių.
+• Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir laikotarpį: iki kada ir nuo kada jums tinka vizitas.
+• Laisvų laikų e.sveikata ieškau kas 15 minučių visame jūsų laikotarpyje.
 • Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
-• Jei laikas netinka, paspauskite „Netinka – ieškoti toliau“ – tada pranešiu apie visus naujus laikus, ne tik ankstesnius.
+• Jei laikas netinka, paspauskite „Netinka – ieškoti toliau“ – tada pranešiu apie kiekvieną naujai atsiradusį laiką jūsų laikotarpyje, ne tik apie ankstesnius. Apie jau esančius laikus nebepranešiu.
 • Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
 • Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
 • Vienu metu galite turėti iki 3 aktyvių stebėjimų.
@@ -139,7 +139,7 @@ describe("messages", () => {
 <b>🌐 Nuorodos</b>`);
     expect(texts.HELP_TEXT).toContain("(pvz. Safari ar Chrome)");
     expect(texts.HELP_TEXT).toContain(
-      "Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.",
+      "Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir kokiam laikotarpiui ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.",
     );
     expect(texts.START_TEXT).toContain("\n\nPrivatumo politika: https://vizitosignalas.lt/privatumas\n\n");
     expect(texts.HELP_TEXT).toMatch(/parašykite \/delete\.\n☕ Paremti: https:\/\/ko-fi\.com\/noviostudio\nPrivatumo politika: https:\/\/vizitosignalas\.lt\/privatumas$/);

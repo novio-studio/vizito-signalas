@@ -12,7 +12,7 @@ export const BTN_HELP = "❓ Pagalba";
 /** Last button of every digest: switches the watch to notify_mode 'any'. */
 export const BTN_KEEP_SEARCHING = "Netinka – ieškoti toliau";
 export const keepSearchingData = (watchId: number) => `m:${watchId}`;
-export const KEEP_SEARCHING_OK = "Gerai – toliau pranešiu apie visus naujus laikus, ne tik ankstesnius.";
+export const KEEP_SEARCHING_OK = "Gerai – toliau pranešiu apie kiekvieną naujai atsiradusį laiką jūsų pasirinktu laikotarpiu, ne tik apie ankstesnius.";
 
 export const MENU: ReplyMarkup = {
   keyboard: [[{ text: BTN_NEW }], [{ text: BTN_LIST }], [{ text: BTN_HELP }]],
@@ -36,10 +36,10 @@ Pasirinkite, ką norite daryti, meniu apačioje 👇`;
 
 export const HELP_TEXT = `<b>❓ Kaip tai veikia</b>
 
-• Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir iki kada jums tinka vizitas.
-• Laisvų laikų e.sveikata ieškau kas ${CHECK_INTERVAL_MINUTES} minučių.
+• Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir laikotarpį: iki kada ir nuo kada jums tinka vizitas.
+• Laisvų laikų e.sveikata ieškau kas ${CHECK_INTERVAL_MINUTES} minučių visame jūsų laikotarpyje.
 • Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
-• Jei laikas netinka, paspauskite „${BTN_KEEP_SEARCHING}“ – tada pranešiu apie visus naujus laikus, ne tik ankstesnius.
+• Jei laikas netinka, paspauskite „${BTN_KEEP_SEARCHING}“ – tada pranešiu apie kiekvieną naujai atsiradusį laiką jūsų laikotarpyje, ne tik apie ankstesnius. Apie jau esančius laikus nebepranešiu.
 • Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
 • Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
 • Vienu metu galite turėti iki ${MAX_ACTIVE_WATCHES} aktyvių stebėjimų.
@@ -48,7 +48,7 @@ export const HELP_TEXT = `<b>❓ Kaip tai veikia</b>
 Nuorodos atsidaro Telegram viduje esančioje naršyklėje. Jei patogiau savo įprastoje naršyklėje (pvz. Safari ar Chrome), Telegram nustatymuose galite pasirinkti, kad nuorodos būtų atidaromos išorinėje naršyklėje.
 
 <b>🔒 Privatumas</b>
-Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir iki kada ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.
+Saugau tik jūsų Telegram pokalbio numerį ir stebėjimų nustatymus (kokio gydytojo ar specialybės ir kokiam laikotarpiui ieškote). Nesaugau vardų, asmens kodų ar jūsų e.sveikata duomenų. Duomenys naudojami tik pranešimams siųsti ir niekam neperduodami.
 
 Norėdami ištrinti visus savo duomenis, parašykite /delete.
 ☕ Paremti: https://ko-fi.com/noviostudio
@@ -145,7 +145,7 @@ export function watchLabel(watch: Pick<WatchView, "id" | "criteria_json">): stri
 export function watchCard(watch: WatchView, now: number): string {
   const lines = [`<b>📌 ${escapeHtml(watchLabel(watch))}</b>`];
   // Noon avoids any edge of the day when formatting in Vilnius time.
-  lines.push(watch.until_date ? `🗓️ Iki ${dateInWords(watch.until_date)}` : "🗓️ Bet kuri data");
+  lines.push(periodLine(watch.start_date, watch.until_date));
   lines.push(watch.status === "active" ? "✅ Stebima" : watch.status === "expired" ? "⌛ Baigėsi" : "⏸ Pristabdyta");
   if (watch.status !== "expired") {
     lines.push(watch.last_checked_at ? `🕒 Tikrinta: ${relativeVilniusTime(watch.last_checked_at, now)}` : "🕒 Dar netikrinta");
@@ -154,6 +154,13 @@ export function watchCard(watch: WatchView, now: number): string {
     lines.push("⚠️ Paskutinį kartą patikrinti nepavyko – bandysiu dar kartą.");
   }
   return lines.join("\n");
+}
+
+/** "🗓️ Nuo … iki …", "🗓️ Nuo …", "🗓️ Iki …" or "🗓️ Bet kuri data". */
+export function periodLine(startDate: string | null, untilDate: string | null): string {
+  if (startDate && untilDate) return `🗓️ Nuo ${dateInWords(startDate)} iki ${dateInWords(untilDate)}`;
+  if (startDate) return `🗓️ Nuo ${dateInWords(startDate)}`;
+  return untilDate ? `🗓️ Iki ${dateInWords(untilDate)}` : "🗓️ Bet kuri data";
 }
 
 /** "2027 m. kovo 15 d." for a YYYY-MM-DD date. */
