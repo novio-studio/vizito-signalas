@@ -173,7 +173,7 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
   // "Netinka – ieškoti toliau" on a digest. The digest itself is never edited; someone else's or a deleted watch is ignored.
   const keep = /^m:(\d{1,15})$/.exec(data);
   if (keep) {
-    const result = await setNotifyAny(ctx.db, chatId, Number(keep[1]));
+    const result = await setNotifyAny(ctx.db, chatId, Number(keep[1]), ctx.now);
     if (result !== "switched") return ctx.api.answer(query.id, result === "already" ? t.KEEP_SEARCHING_OK : undefined);
     await ctx.api.answer(query.id);
     return ctx.api.send(chatId, t.KEEP_SEARCHING_OK);

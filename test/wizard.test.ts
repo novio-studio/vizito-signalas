@@ -509,9 +509,9 @@ describe("any-institution watch in the check flow", () => {
     net.summary = Array.from({ length: 9 }, (_, i) => ({ org: 2000 + i, name: `Klinika ${i}`, service: "Konsultacija", serviceId: 60 + i, earliest: lt("2026-11-25T08:00") + i * 86_400_000 }));
     await createWatch(db, { chatId: USER, criteria: { municipalityId: 6, professionCode: 221228, label: "Akių gydytojas" }, untilDate: null }, NOW);
     const report = await runChecks(env, { fetch: net.fetch, now: NOW, budget: 6, log: () => {} });
-    // summary + 2 groups × (calendar + day) = 5, the 6th request is kept for Telegram.
-    expect(report).toMatchObject({ groupsChecked: 1, groupsDeferred: 0, notificationsSent: 1, subrequests: 6 });
-    expect(net.tg("sendMessage")[0].reply_markup.inline_keyboard).toHaveLength(3);
+    // 2 kept for admin alerts, 1 for the digest: summary + 1 group × (calendar + day), then the digest.
+    expect(report).toMatchObject({ groupsChecked: 1, groupsDeferred: 0, notificationsSent: 1, subrequests: 4 });
+    expect(net.tg("sendMessage")[0].reply_markup.inline_keyboard).toHaveLength(2);
   });
 
   it("with a frontier, only groups earlier than it are opened", async () => {

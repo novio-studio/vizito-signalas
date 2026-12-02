@@ -89,7 +89,8 @@ export async function clearDemo(db: D1Database, chatId: number): Promise<number>
   ]);
   const orphan = `?1 NOT IN (SELECT query_key FROM watches)`;
   const cleanup = keys.results.flatMap(({ query_key }) => [
-    db.prepare(`DELETE FROM summary_groups WHERE query_key = ?1 AND ${orphan}`).bind(query_key),
+    db.prepare(`DELETE FROM search_entries WHERE query_key = ?1 AND ${orphan}`).bind(query_key),
+    db.prepare(`DELETE FROM search_dates WHERE query_key = ?1 AND ${orphan}`).bind(query_key),
     db.prepare(`DELETE FROM search_runs WHERE query_key = ?1 AND ${orphan}`).bind(query_key),
   ]);
   if (cleanup.length) await db.batch(cleanup);

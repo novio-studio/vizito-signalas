@@ -1,7 +1,8 @@
 import { BudgetExceededError, limitConcurrency, SubrequestBudget } from "../budget";
 import type { Env } from "../env";
-import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type CalendarQuery, type SummaryGroup } from "../ipr/client";
-import { isChildrenService, summaryQuery, wantsService, type WatchCriteria } from "./criteria";
+import { IPR_ORIGIN, IprClient, IprError, type AppointmentSlot, type SummaryGroup } from "../ipr/client";
+import type { WatchCriteria } from "./criteria";
+import { GroupCache, rotateGroup, searchGroup, toAppointment, wantsEntry, watchWindow, type CoverageWatch } from "./coverage";
 import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
 import { countDaily } from "../db/stats";
@@ -9,18 +10,18 @@ import { failingFetch, simulationMode } from "../dev/simulate";
 import { BTN_KEEP_SEARCHING, expiryNotice, keepSearchingData } from "../bot/texts";
 import { Notifier } from "./notifier";
 import { messageBody, type Sleep } from "./telegram";
-import { CHECK_INTERVAL_MIN, DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
+import { CHECK_INTERVAL_MIN, vilniusDate } from "./time";
 
-/** Outgoing requests per invocation. The Workers free plan allows ~50. */
+export { DAYS_WITH_SLOTS, MAX_CALENDAR_GROUPS, MAX_GROUP_REQUESTS, ROTATION_PER_GROUP } from "./coverage";
+
+/** Outgoing requests per invocation, e.sveikata, Telegram and admin alerts together. The Workers free plan allows ~50. */
 export const SUBREQUEST_BUDGET = 40;
-/** A query group is started only if this many requests remain (summary + calendar + 2 days). */
+/** Requests the group checks leave unused, so the end-of-run admin alerts can always be sent. */
+export const ALERT_RESERVE = 2;
+/** A query group is started only if this many requests remain besides ALERT_RESERVE (summary + calendar + day + digest). */
 export const GROUP_START_COST = 4;
 /** Slots per digest message; one digest per watch per run. */
 export const MAX_SLOTS_PER_DIGEST = 5;
-export const CALENDAR_WINDOW_DAYS = 31;
-export const DAYS_WITH_SLOTS = 2;
-/** Summary groups (institution × service) whose calendars one search may open. */
-export const MAX_CALENDAR_GROUPS = 6;
 export const BACKOFF_MS = 30 * 60 * 1000;
 export const ALERT_AFTER_FAILURES = 4;
 /** Runs in a row in which every attempted IPR search failed before the admin gets the outage alert. */
@@ -32,8 +33,6 @@ export const RUNS_KEPT = 200;
 export const MAX_EXPIRY_NOTICES = 10;
 /** Outgoing requests in flight at once, so one run never bursts. */
 export const MAX_PARALLEL_REQUESTS = 4;
-/** An unchanged summary group skips its calendar/slot calls if they were fetched less than this ago. */
-export const DETAILS_MAX_AGE_MS = 60 * 60 * 1000;
 /**
  * The cron fires every 5 minutes; a query group is due once its last check is CHECK_INTERVAL_MIN old.
  * The slack absorbs cron jitter so a group checked at 12:00:03 is due again at 12:15:01, not 12:20.
@@ -53,7 +52,7 @@ export interface RunOptions {
   sleep?: Sleep;
   /**
    * DEV_MODE demo only: check just these active watches, right away (ignoring the due rule and backoff).
-   * Expiry handling and admin alerts are skipped.
+   * Expiry handling, the leftover-budget refresh and admin alerts are skipped.
    */
   onlyWatchIds?: number[];
 }
@@ -70,8 +69,8 @@ export interface RunReport {
   usersRemoved?: number;
   /** Telegram asked to wait longer than we do: the rest of the run's notifications were skipped. */
   floodStopped?: boolean;
-  /** Summary groups whose calendar/slot calls were skipped because nothing changed (omitted when 0). */
-  detailsSkipped?: number;
+  /** Cached days refreshed with the leftover budget (omitted when 0). */
+  daysRefreshed?: number;
   /** Age of the oldest active query group's last check after this run; omitted for skipped runs or no groups. */
   oldestAgeMs?: number;
   durationMs: number;
@@ -83,29 +82,26 @@ interface WatchRow {
   criteria: WatchCriteria;
   query_key: string;
   until_date: string | null;
+  /** YYYY-MM-DD or null (from now). */
+  start_date: string | null;
   /** Epoch ms of watches.frontier_at (stored as ISO), or null. */
   frontier: number | null;
-  /** 'earlier': only slots before the frontier; 'any': every slot never sent ("Netinka – ieškoti toliau"). */
+  /** 'earlier': only slots before the frontier; 'any': only slots that newly appeared since any_since. */
   notify_mode: "earlier" | "any";
+  any_since: number | null;
   last_checked_at: number | null;
   last_status: string | null;
-}
-
-/** What the previous run saw for one summary group (institution × service) of a query. */
-interface GroupState {
-  organizationId: string;
-  serviceId: string;
-  earliest: number;
-  count: number;
-  detailsAt: number | null;
 }
 
 interface RunRow {
   query_key: string;
   last_run_at: number | null;
+  last_status: string | null;
   consecutive_failures: number;
   alert_sent: number;
   backoff_until: number | null;
+  window_left: number | null;
+  window_right: number | null;
 }
 
 interface FoundSlot {
@@ -114,13 +110,24 @@ interface FoundSlot {
   practitionerId: string | null;
 }
 
+function coverageWatch(w: WatchRow, now: number): CoverageWatch {
+  return {
+    id: w.id,
+    criteria: w.criteria,
+    ...watchWindow(w.start_date, w.until_date, now),
+    frontier: w.frontier,
+    mode: w.notify_mode,
+    // Never checked, or extended (status cleared): the first digest needs freshly fetched slots.
+    firstLook: w.last_checked_at === null || w.last_status === null,
+  };
+}
+
 export async function runChecks(env: Env, options: RunOptions = {}): Promise<RunReport> {
   const started = Date.now();
   const now = options.now ?? started;
   const rawFetch = options.fetch ?? ((i, init) => fetch(i, init));
+  // One budget for everything: e.sveikata, digests, expiry notices and admin alerts.
   const budget = new SubrequestBudget(options.budget ?? SUBREQUEST_BUDGET, limitConcurrency(rawFetch, MAX_PARALLEL_REQUESTS));
-  // The outage alert and the stale-check alert get their own requests, so a run that used the whole budget can still send them.
-  const alertBudget = new SubrequestBudget(2, rawFetch);
   const log = options.log ?? ((line) => console.log(line));
   const report: RunReport = { groupsChecked: 0, groupsDeferred: 0, subrequests: 0, notificationsSent: 0, durationMs: 0 };
   const db = env.DB;
@@ -128,7 +135,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
   const finish = async () => {
     if (notifier.removed.size) report.usersRemoved = notifier.removed.size;
     if (notifier.stopped) report.floodStopped = true;
-    report.subrequests = budget.used + alertBudget.used;
+    report.subrequests = budget.used;
     report.durationMs = Date.now() - started;
     log(JSON.stringify({ event: "check_run", ...report }));
     await recordRun(db, now, report, log);
@@ -162,6 +169,10 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
     const client = new IprClient({ fetch: simulation.failing ? failingFetch : budget.fetch });
     const outage: OutageTally = { succeeded: 0, failed: 0, lastError: null };
     let stopped = notifier.stopped;
+    /** Groups that failed this run, and watches that got their digest: the leftover pass leaves both alone. */
+    const failed = new Set<string>();
+    const notified = new Set<number>();
+    const caches = new Map<string, GroupCache>();
 
     const dueBefore = now - CHECK_INTERVAL_MIN * 60_000 + DUE_SLACK_MS;
 
@@ -177,18 +188,21 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         report.groupsDeferred++;
         continue;
       }
-      if (budget.remaining < GROUP_START_COST) {
+      if (budget.remaining - ALERT_RESERVE < GROUP_START_COST) {
         stopped = true;
         report.groupsDeferred++;
         continue;
       }
 
+      const cache = await GroupCache.load(db, key);
+      const covered = watches.map((w) => coverageWatch(w, now));
+      const previous = run?.last_status === "ok" && run.window_left != null && run.window_right != null ? { left: run.window_left, right: run.window_right } : null;
       let found: Awaited<ReturnType<typeof searchGroup>>;
       try {
-        found = await searchGroup(client, budget, watches, await loadGroupStates(db, key), now);
+        found = await searchGroup({ client, budget, reserve: ALERT_RESERVE + watches.length, now, previous }, cache, covered);
       } catch (error) {
         if (error instanceof BudgetExceededError) {
-          // Leave last_run_at untouched so this group goes first next run.
+          // Leave last_run_at and the cache untouched so this group goes first next run.
           stopped = true;
           report.groupsDeferred++;
           continue;
@@ -197,54 +211,88 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
         report.groupsChecked++;
         outage.failed++;
         outage.lastError = error;
+        failed.add(key);
         await recordIprFailure(db, env, notifier, key, watches, run, error, now);
         continue;
       }
 
       report.groupsChecked++;
       outage.succeeded++;
+      await cache.save(db);
+      caches.set(key, cache);
       // The group had alerted the admin: say it works again. Retried on the next success unless sent.
       let alertSent = 0;
       if (run?.alert_sent && env.ADMIN_CHAT_ID) {
         const text = `✅ Vėl sėkmingai tikrinama: ${criteriaTitle(watches[0]!.criteria, `Stebėjimas Nr. ${watches[0]!.id}`)}`;
         if ((await notifier.send(env.ADMIN_CHAT_ID, messageBody(env.ADMIN_CHAT_ID, text))).kind !== "sent") alertSent = 1;
       }
-      if (found.detailsSkipped) report.detailsSkipped = (report.detailsSkipped ?? 0) + found.detailsSkipped;
-      await db.batch([
-        db
-          .prepare(
-            `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until)
-             VALUES (?1, ?2, 'ok', NULL, ?3, 0, ?4, NULL)
-             ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = 'ok', last_error = NULL,
-               earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = excluded.alert_sent, backoff_until = NULL`,
-          )
-          .bind(key, now, found.earliest, alertSent),
-        db.prepare(`DELETE FROM summary_groups WHERE query_key = ?1`).bind(key),
-        ...found.states.map((g) =>
-          db
-            .prepare(
-              `INSERT INTO summary_groups (query_key, organization_id, healthcare_service_id, earliest_time, period_times_count, details_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-            )
-            .bind(key, g.organizationId, g.serviceId, g.earliest, g.count, g.detailsAt),
-        ),
-      ]);
+      const window = { left: Math.min(...covered.map((w) => w.start)), right: Math.max(...covered.map((w) => w.end)) };
+      await db
+        .prepare(
+          `INSERT INTO search_runs (query_key, last_run_at, last_status, last_error, earliest_time, consecutive_failures, alert_sent, backoff_until, window_left, window_right)
+           VALUES (?1, ?2, 'ok', NULL, ?3, 0, ?4, NULL, ?5, ?6)
+           ON CONFLICT(query_key) DO UPDATE SET last_run_at = excluded.last_run_at, last_status = 'ok', last_error = NULL,
+             earliest_time = excluded.earliest_time, consecutive_failures = 0, alert_sent = excluded.alert_sent, backoff_until = NULL,
+             window_left = excluded.window_left, window_right = excluded.window_right`,
+        )
+        .bind(key, now, found.earliest, alertSent, window.left, window.right)
+        .run();
 
-      for (const watch of watches) {
-        const outcome = await notifyWatch(db, notifier, watch, found.slots, now);
+      for (const [i, watch] of watches.entries()) {
+        const outcome = await notifyWatch(db, notifier, watch, covered[i]!, cache, now);
         report.notificationsSent += outcome.sent;
-        if (outcome.sent) await countDaily(db, "notifications_sent", now, log);
+        if (outcome.sent) {
+          notified.add(watch.id);
+          await countDaily(db, "notifications_sent", now, log);
+        }
         if (notifier.removed.has(watch.chat_id)) continue; // user and watch are gone
-        await updateWatch(db, watch.id, now, outcome.error ? "telegram_failed" : "ok", outcome.error);
+        // A first look cut short by the budget stays a first look (status NULL) for the next check.
+        const status = outcome.error ? "telegram_failed" : found.incompleteFirstLook.has(watch.id) ? null : "ok";
+        await updateWatch(db, watch.id, now, status, outcome.error);
         if (outcome.budgetExhausted) stopped = true;
       }
     }
 
-    await db.prepare(`DELETE FROM summary_groups WHERE query_key NOT IN (SELECT query_key FROM watches WHERE status = 'active')`).run();
+    // Leftover budget: refresh cached days, groups with "any" watches first, then oldest check first.
+    if (!only && !simulation.failing && !notifier.stopped) {
+      const order = groups
+        .filter(({ key, run }) => !failed.has(key) && !(run?.backoff_until != null && run.backoff_until > now))
+        .map((g, i) => ({ ...g, rank: g.watches.some((w) => w.notify_mode === "any") ? 0 : 1, i }))
+        .sort((a, b) => a.rank - b.rank || a.i - b.i);
+      for (const { key, watches } of order) {
+        if (budget.remaining - ALERT_RESERVE - watches.length < 1 || notifier.stopped) break;
+        const cache = caches.get(key) ?? (await GroupCache.load(db, key));
+        const covered = watches.map((w) => coverageWatch(w, now));
+        let fetched: number;
+        try {
+          fetched = await rotateGroup({ client, budget, reserve: ALERT_RESERVE + watches.length, now }, cache, covered);
+        } catch (error) {
+          if (error instanceof BudgetExceededError) break;
+          if (!(error instanceof IprError)) throw error;
+          log(JSON.stringify({ event: "refresh_failed", error: error.message }));
+          continue;
+        }
+        if (!fetched) continue;
+        report.daysRefreshed = (report.daysRefreshed ?? 0) + fetched;
+        await cache.save(db);
+        for (const [i, watch] of watches.entries()) {
+          if (notified.has(watch.id) || notifier.removed.has(watch.chat_id)) continue;
+          const outcome = await notifyWatch(db, notifier, watch, covered[i]!, cache, now);
+          report.notificationsSent += outcome.sent;
+          if (outcome.sent) await countDaily(db, "notifications_sent", now, log);
+          if (outcome.budgetExhausted) break;
+        }
+      }
+    }
+
+    await db.batch([
+      db.prepare(`DELETE FROM search_entries WHERE query_key NOT IN (SELECT query_key FROM watches WHERE status = 'active')`),
+      db.prepare(`DELETE FROM search_dates WHERE query_key NOT IN (SELECT query_key FROM watches WHERE status = 'active')`),
+    ]);
     const oldest = await oldestGroupAge(db, now);
     if (oldest !== null) report.oldestAgeMs = oldest;
     if (only) return await finish();
-    const alertNotifier = new Notifier(db, alertBudget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep);
+    const alertNotifier = new Notifier(db, budget.fetch, env.TELEGRAM_BOT_TOKEN, now, log, options.sleep);
     await outageAlert(db, env, alertNotifier, outage, now);
     await staleAlert(db, env, alertNotifier, oldest, report.groupsDeferred);
   } finally {
@@ -385,19 +433,6 @@ async function staleAlert(db: D1Database, env: Env, notifier: Notifier, oldest: 
     .run();
 }
 
-async function loadGroupStates(db: D1Database, key: string): Promise<Map<string, GroupState>> {
-  const rows = await db
-    .prepare(`SELECT organization_id, healthcare_service_id, earliest_time, period_times_count, details_at FROM summary_groups WHERE query_key = ?1`)
-    .bind(key)
-    .all<{ organization_id: string; healthcare_service_id: string; earliest_time: number; period_times_count: number; details_at: number | null }>();
-  return new Map(
-    rows.results.map((r) => [
-      `${r.organization_id}:${r.healthcare_service_id}`,
-      { organizationId: r.organization_id, serviceId: r.healthcare_service_id, earliest: r.earliest_time, count: r.period_times_count, detailsAt: r.details_at },
-    ]),
-  );
-}
-
 async function acquireLock(db: D1Database, now: number): Promise<boolean> {
   const result = await db
     .prepare(
@@ -416,7 +451,8 @@ async function releaseLock(db: D1Database, now: number): Promise<void> {
 async function loadGroups(db: D1Database, only: Set<number> | null = null): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
   const watchRows = await db
     .prepare(
-      `SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at, notify_mode, last_checked_at, last_status FROM watches WHERE status = 'active' ORDER BY id`,
+      `SELECT id, chat_id, criteria_json, query_key, until_date, start_date, frontier_at, notify_mode, any_since, last_checked_at, last_status
+       FROM watches WHERE status = 'active' ORDER BY id`,
     )
     .all<{
       id: number;
@@ -424,13 +460,15 @@ async function loadGroups(db: D1Database, only: Set<number> | null = null): Prom
       criteria_json: string;
       query_key: string;
       until_date: string | null;
+      start_date: string | null;
       frontier_at: string | null;
       notify_mode: string;
+      any_since: number | null;
       last_checked_at: number | null;
       last_status: string | null;
     }>();
   const runRows = await db
-    .prepare(`SELECT query_key, last_run_at, consecutive_failures, alert_sent, backoff_until FROM search_runs`)
+    .prepare(`SELECT query_key, last_run_at, last_status, consecutive_failures, alert_sent, backoff_until, window_left, window_right FROM search_runs`)
     .all<RunRow>();
   const runs = new Map(runRows.results.map((r) => [r.query_key, r]));
   const byKey = new Map<string, WatchRow[]>();
@@ -450,8 +488,10 @@ async function loadGroups(db: D1Database, only: Set<number> | null = null): Prom
       criteria,
       query_key: row.query_key,
       until_date: row.until_date,
+      start_date: row.start_date,
       frontier: frontier !== null && Number.isFinite(frontier) ? frontier : null,
       notify_mode: row.notify_mode === "any" ? "any" : "earlier",
+      any_since: row.any_since,
       last_checked_at: row.last_checked_at,
       last_status: row.last_status,
     });
@@ -460,153 +500,6 @@ async function loadGroups(db: D1Database, only: Set<number> | null = null): Prom
   return [...byKey.entries()]
     .map(([key, watches]) => ({ key, watches, run: runs.get(key) ?? null }))
     .sort((a, b) => (a.run?.last_run_at ?? -1) - (b.run?.last_run_at ?? -1));
-}
-
-const PAYMENT_TYPES: Record<string, number> = { N: 1, M: 2 };
-const REFERRAL_TYPES: Record<string, number> = { T: 1, N: 2 };
-
-function toId(value: unknown): string | null {
-  return (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value !== "") ? String(value) : null;
-}
-
-const stateKey = (g: SummaryGroup) => `${g.organizationId}:${g.healthcareServiceId}`;
-
-/**
- * One summary call, then calendar + first days only for summary groups that can still match and changed.
- * A summary group is skipped when its earliest time and slot count equal the previous run's, its details
- * were fetched less than DETAILS_MAX_AGE_MS ago, and every watch of the query already got that fetch's result.
- */
-async function searchGroup(
-  client: IprClient,
-  budget: SubrequestBudget,
-  watches: WatchRow[],
-  prev: Map<string, GroupState>,
-  now: number,
-): Promise<{ slots: FoundSlot[]; earliest: number | null; states: GroupState[]; detailsSkipped: number }> {
-  const criteria = watches[0]!.criteria;
-  const { body: summary } = await client.searchSummary(summaryQuery(criteria));
-
-  const wantChildren = watches.some((w) => w.criteria.includeChildren === true);
-  const furthestUntil = watches.some((w) => w.until_date === null)
-    ? null
-    : watches.map((w) => w.until_date!).reduce((a, b) => (a > b ? a : b));
-
-  const relevant = summary
-    .filter((g) => criteria.organizationId == null || Number(g.organizationId) === criteria.organizationId)
-    .filter((g) => wantChildren || !isChildrenService(g.healthcareServiceName))
-    // Watches sharing this summary may each want other services: keep the groups at least one of them takes.
-    .filter((g) => watches.some((w) => wantsService(w.criteria, g.healthcareServiceId)))
-    .sort((a, b) => a.earliestTime - b.earliestTime);
-  const earliest = relevant.length ? relevant[0]!.earliestTime : null;
-
-  // Several summary entries may share institution × service: they are compared and skipped together.
-  const current = new Map<string, { state: GroupState; entries: number; fetched: number }>();
-  for (const g of relevant) {
-    const key = stateKey(g);
-    const c = current.get(key);
-    if (c) {
-      c.state.earliest = Math.min(c.state.earliest, g.earliestTime);
-      c.state.count += g.periodTimesCount;
-      c.entries++;
-    } else {
-      const state = { organizationId: String(g.organizationId), serviceId: String(g.healthcareServiceId), earliest: g.earliestTime, count: g.periodTimesCount, detailsAt: null };
-      current.set(key, { state, entries: 1, fetched: 0 });
-    }
-  }
-  const sameAsBefore = (key: string) => {
-    const p = prev.get(key);
-    const c = current.get(key)!.state;
-    return p !== undefined && p.earliest === c.earliest && p.count === c.count;
-  };
-  // A new, resumed or failed watch has not seen the last details: it needs a fresh fetch.
-  const skippable = (key: string) => {
-    const detailsAt = prev.get(key)?.detailsAt ?? null;
-    return (
-      detailsAt !== null &&
-      now - detailsAt < DETAILS_MAX_AGE_MS &&
-      sameAsBefore(key) &&
-      watches.every((w) => w.last_status === "ok" && w.last_checked_at !== null && w.last_checked_at >= detailsAt)
-    );
-  };
-  let detailsSkipped = 0;
-
-  // A watch without organizationId gets every institution's groups in the municipality, so the
-  // number of calendar lookups is bounded: by the remaining budget (keeping one request per watch
-  // for its digest), by MAX_CALENDAR_GROUPS, and by stopping once later groups cannot matter.
-  const reserve = watches.length;
-  // An 'any' watch wants later slots too, so only a query whose watches are all 'earlier' with a frontier can stop early.
-  const frontierCutoff = watches.every((w) => w.notify_mode === "earlier" && w.frontier !== null) ? Math.max(...watches.map((w) => w.frontier!)) : null;
-  const firstDigestOnly = watches.every((w) => w.notify_mode === "earlier" && w.frontier === null);
-  const found: number[] = [];
-  let groupsLooked = 0;
-
-  const slots: FoundSlot[] = [];
-  for (const group of relevant) {
-    if (furthestUntil !== null && vilniusDate(group.earliestTime) > furthestUntil) continue;
-    // Nothing from here on can be earlier than every watch's frontier.
-    if (frontierCutoff !== null && group.earliestTime >= frontierCutoff) break;
-    // No watch has been notified yet and we already hold enough slots earlier than anything later groups offer.
-    if (firstDigestOnly && found.length >= MAX_SLOTS_PER_DIGEST && found.sort((a, b) => a - b)[MAX_SLOTS_PER_DIGEST - 1]! <= group.earliestTime) break;
-    if (groupsLooked >= MAX_CALENDAR_GROUPS) break;
-    const key = stateKey(group);
-    if (skippable(key)) {
-      // Counts toward MAX_CALENDAR_GROUPS so the same earliest groups stay covered as without skipping.
-      groupsLooked++;
-      detailsSkipped++;
-      continue;
-    }
-    if (budget.remaining - reserve < 2) break;
-    groupsLooked++;
-    const leftBound = group.earliestTime;
-    const windowEnd = leftBound + CALENDAR_WINDOW_DAYS * DAY_MS - 1;
-    const rightBound = furthestUntil === null ? windowEnd : Math.min(windowEnd, vilniusEndOfDay(furthestUntil));
-    const practitionerId = criteria.specialistId != null ? String(criteria.specialistId) : toId(group.practitionerId);
-    const query: CalendarQuery = {
-      organizationId: Number(group.organizationId),
-      healthCareServiceId: group.healthcareServiceId,
-      appointmentMethodId: group.appointmentMethodId,
-      paymentType: PAYMENT_TYPES[group.fundType?.type ?? ""] ?? 0,
-      referralNeedType: REFERRAL_TYPES[group.referralNeed?.type ?? ""] ?? 0,
-      leftBound,
-      rightBound,
-    };
-    if (practitionerId !== null) query.practitionerId = Number(practitionerId);
-
-    const lastDate = vilniusDate(rightBound);
-    const { body: dates } = await client.calendarDates(query);
-    const days = [...new Set(dates.map((d) => d.appointmentDate))]
-      .filter((d) => vilniusDate(d) <= lastDate)
-      .sort((a, b) => a - b)
-      .slice(0, DAYS_WITH_SLOTS);
-    // The days are fetched side by side (within MAX_PARALLEL_REQUESTS), keeping one request per watch.
-    const affordable = days.slice(0, Math.max(0, budget.remaining - reserve));
-    const results = await Promise.all(affordable.map((date) => client.daySlots({ ...query, date })));
-    if (affordable.length === days.length) current.get(key)!.fetched++;
-    for (const { body } of results) {
-      for (const slot of body) {
-        if (slot.date < now || slot.date > rightBound) continue;
-        slots.push({ slot, group, practitionerId: toId(slot.specialist?.id) ?? practitionerId });
-        found.push(slot.date);
-      }
-    }
-  }
-
-  // Fully fetched groups are fresh now. An unfetched group keeps its old fetch time only if nothing
-  // changed; otherwise it must be fetched the next time it is eligible.
-  const states = [...current.entries()].map(([key, c]) => ({
-    ...c.state,
-    detailsAt: c.fetched === c.entries ? now : sameAsBefore(key) ? (prev.get(key)?.detailsAt ?? null) : null,
-  }));
-  return { slots, earliest, states, detailsSkipped };
-}
-
-function matches(watch: WatchRow, found: FoundSlot): boolean {
-  if (isChildrenService(found.group.healthcareServiceName) && watch.criteria.includeChildren !== true) return false;
-  if (!wantsService(watch.criteria, found.group.healthcareServiceId)) return false;
-  if (watch.until_date !== null && found.slot.date > vilniusEndOfDay(watch.until_date)) return false;
-  if (watch.notify_mode === "earlier" && watch.frontier !== null && found.slot.date >= watch.frontier) return false;
-  if (watch.criteria.specialistId != null && found.practitionerId !== String(watch.criteria.specialistId)) return false;
-  return true;
 }
 
 export function appointmentUrl(found: FoundSlot): string {
@@ -676,18 +569,38 @@ function digestFor(watch: WatchRow, slots: FoundSlot[]): ReturnType<typeof diges
   });
 }
 
+/**
+ * The digest candidates of a watch, from the group's cache: slots in its window, of entries it takes, and
+ * for 'earlier' before its frontier (any slot while it has none), for 'any' only slots that newly appeared
+ * after the switch.
+ */
+function candidatesFor(watch: WatchRow, covered: CoverageWatch, cache: GroupCache): Map<string, FoundSlot> {
+  const out = new Map<string, FoundSlot>();
+  const specialist = watch.criteria.specialistId != null ? String(watch.criteria.specialistId) : null;
+  for (const [key, entry] of cache.entries) {
+    if (!wantsEntry(covered, entry.group)) continue;
+    for (const row of cache.rows.get(key)?.values() ?? []) {
+      for (const s of row.slots) {
+        if (s.t < covered.start || s.t > covered.end || out.has(s.id)) continue;
+        if (watch.notify_mode === "earlier" && watch.frontier !== null && s.t >= watch.frontier) continue;
+        if (watch.notify_mode === "any" && !(s.n > 0 && s.n >= (watch.any_since ?? 0))) continue;
+        if (specialist !== null && s.p !== specialist) continue;
+        out.set(s.id, { slot: toAppointment(s), group: entry.group, practitionerId: s.p });
+      }
+    }
+  }
+  return out;
+}
+
 async function notifyWatch(
   db: D1Database,
   notifier: Notifier,
   watch: WatchRow,
-  slots: FoundSlot[],
+  covered: CoverageWatch,
+  cache: GroupCache,
   now: number,
 ): Promise<{ sent: number; error: string | null; budgetExhausted: boolean }> {
-  const candidates = new Map<string, FoundSlot>();
-  for (const found of slots) {
-    const id = String(found.slot.id);
-    if (!candidates.has(id) && matches(watch, found)) candidates.set(id, found);
-  }
+  const candidates = candidatesFor(watch, covered, cache);
   if (candidates.size === 0) return { sent: 0, error: null, budgetExhausted: false };
 
   const already = await db.prepare(`SELECT appointment_id FROM notified WHERE watch_id = ?1`).bind(watch.id).all<{ appointment_id: string }>();
@@ -716,7 +629,9 @@ async function notifyWatch(
   }
 
   // Only after Telegram answered ok: remember the slots and move the frontier to the latest one shown.
-  const frontier = new Date(fresh[fresh.length - 1]![1].slot.date).toISOString();
+  watch.frontier = fresh[fresh.length - 1]![1].slot.date;
+  covered.frontier = watch.frontier;
+  const frontier = new Date(watch.frontier).toISOString();
   await db.batch([
     ...fresh.map(([id]) =>
       db.prepare(`INSERT OR IGNORE INTO notified (watch_id, appointment_id, notified_at) VALUES (?1, ?2, ?3)`).bind(watch.id, id, now),
@@ -726,7 +641,7 @@ async function notifyWatch(
   return { sent: 1, error: null, budgetExhausted: false };
 }
 
-async function updateWatch(db: D1Database, id: number, now: number, status: "ok" | CheckErrorType, error: string | null): Promise<void> {
+async function updateWatch(db: D1Database, id: number, now: number, status: "ok" | CheckErrorType | null, error: string | null): Promise<void> {
   await db.prepare(`UPDATE watches SET last_checked_at = ?1, last_status = ?2, last_error = ?3 WHERE id = ?4`).bind(now, status, error, id).run();
 }
 

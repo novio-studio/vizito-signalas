@@ -63,19 +63,25 @@ export interface NewWatch {
   criteria: WatchCriteria;
   /** YYYY-MM-DD, Europe/Vilnius, inclusive. null = any date. */
   untilDate: string | null;
+  /** YYYY-MM-DD, Europe/Vilnius: the first day a visit suits. null/absent = from now. */
+  startDate?: string | null;
 }
 
 /** Creates an active watch. Throws WatchLimitError for non-admins over the limit. */
 export async function createWatch(db: D1Database, watch: NewWatch, now = Date.now()): Promise<number> {
   if (watch.untilDate !== null && !isIsoDate(watch.untilDate)) throw new RangeError("untilDate must be YYYY-MM-DD");
+  const startDate = watch.startDate ?? null;
+  if (startDate !== null && (!isIsoDate(startDate) || (watch.untilDate !== null && startDate > watch.untilDate))) {
+    throw new RangeError("startDate must be YYYY-MM-DD, not after untilDate");
+  }
   await assertCanActivate(db, watch.chatId);
   const key = await queryKey(watch.criteria);
   const row = await db
     .prepare(
-      `INSERT INTO watches (chat_id, criteria_json, query_key, until_date, status, created_at)
-       VALUES (?1, ?2, ?3, ?4, 'active', ?5) RETURNING id`,
+      `INSERT INTO watches (chat_id, criteria_json, query_key, until_date, start_date, status, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6) RETURNING id`,
     )
-    .bind(watch.chatId, JSON.stringify(watch.criteria), key, watch.untilDate, now)
+    .bind(watch.chatId, JSON.stringify(watch.criteria), key, watch.untilDate, startDate, now)
     .first<{ id: number }>();
   await countDaily(db, "watches_created", now);
   return row!.id;
@@ -87,11 +93,17 @@ function identity(c: WatchCriteria): string {
   return JSON.stringify([c.specialistId ?? null, c.professionCode ?? null, c.organizationId ?? null, c.municipalityId, ids, c.includeChildren === true]);
 }
 
-/** The user's active or paused watch with the same criteria (see identity) and until date, if any. */
-export async function findDuplicateWatch(db: D1Database, chatId: number, criteria: WatchCriteria, untilDate: string | null): Promise<WatchView | null> {
+/** The user's active or paused watch with the same criteria (see identity), until date and start date, if any. */
+export async function findDuplicateWatch(
+  db: D1Database,
+  chatId: number,
+  criteria: WatchCriteria,
+  untilDate: string | null,
+  startDate: string | null = null,
+): Promise<WatchView | null> {
   const rows = await db
-    .prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 AND status IN ('active', 'paused') AND until_date IS ?2 ORDER BY id`)
-    .bind(chatId, untilDate)
+    .prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 AND status IN ('active', 'paused') AND until_date IS ?2 AND start_date IS ?3 ORDER BY id`)
+    .bind(chatId, untilDate, startDate)
     .all<WatchView>();
   const want = identity(criteria);
   return (
@@ -122,15 +134,14 @@ export async function setWatchStatus(db: D1Database, chatId: number, watchId: nu
 }
 
 /**
- * "Netinka – ieškoti toliau": from now on the watch reports every never-sent slot, not only earlier ones.
- * Only the chat's own watch is changed. "already" when it was switched before, so a second press changes nothing.
- * last_status is cleared so the next due run fetches slot details again instead of skipping an unchanged group:
- * slots that were found earlier but never sent (later than the frontier) become eligible right away.
+ * "Netinka – ieškoti toliau": from now on the watch reports only slots that newly appear (after `now`) anywhere
+ * in its window, never ones that already exist. Only the chat's own watch is changed. "already" when it was
+ * switched before, so a second press changes nothing.
  */
-export async function setNotifyAny(db: D1Database, chatId: number, watchId: number): Promise<"switched" | "already" | "not_found"> {
+export async function setNotifyAny(db: D1Database, chatId: number, watchId: number, now = Date.now()): Promise<"switched" | "already" | "not_found"> {
   const result = await db
-    .prepare(`UPDATE watches SET notify_mode = 'any', last_status = NULL WHERE id = ?1 AND chat_id = ?2 AND notify_mode = 'earlier'`)
-    .bind(watchId, chatId)
+    .prepare(`UPDATE watches SET notify_mode = 'any', any_since = ?3 WHERE id = ?1 AND chat_id = ?2 AND notify_mode = 'earlier'`)
+    .bind(watchId, chatId, now)
     .run();
   if (result.meta.changes > 0) return "switched";
   return (await getWatch(db, chatId, watchId)) ? "already" : "not_found";
@@ -141,12 +152,13 @@ export interface WatchView {
   id: number;
   criteria_json: string;
   until_date: string | null;
+  start_date: string | null;
   status: "active" | "paused" | "expired";
   last_checked_at: number | null;
   last_status: string | null;
 }
 
-const VIEW_COLUMNS = `id, criteria_json, until_date, status, last_checked_at, last_status`;
+const VIEW_COLUMNS = `id, criteria_json, until_date, start_date, status, last_checked_at, last_status`;
 
 export async function listWatches(db: D1Database, chatId: number): Promise<WatchView[]> {
   const rows = await db.prepare(`SELECT ${VIEW_COLUMNS} FROM watches WHERE chat_id = ?1 ORDER BY status = 'expired', id`).bind(chatId).all<WatchView>();
@@ -225,13 +237,13 @@ export async function extendExpiredWatch(db: D1Database, chatId: number, watchId
   const watch = await getWatch(db, chatId, watchId);
   if (!watch) return { ok: false, reason: "not_found" };
   if (watch.status !== "expired") return { ok: false, reason: "not_expired" };
-  const duplicate = await findDuplicateWatch(db, chatId, JSON.parse(watch.criteria_json) as WatchCriteria, untilDate);
+  const duplicate = await findDuplicateWatch(db, chatId, JSON.parse(watch.criteria_json) as WatchCriteria, untilDate, null);
   if (duplicate) return { ok: false, reason: "duplicate", duplicate };
   await assertCanActivate(db, chatId);
-  // A fresh period: the old frontier no longer means anything; notified rows still prevent repeats.
+  // A fresh period from today: the old frontier and start date no longer mean anything; notified rows still prevent repeats.
   const result = await db
     .prepare(
-      `UPDATE watches SET status = 'active', until_date = ?1, expired_at = NULL, expiry_notice_sent = 0,
+      `UPDATE watches SET status = 'active', until_date = ?1, start_date = NULL, expired_at = NULL, expiry_notice_sent = 0,
          frontier_at = NULL, last_status = NULL, last_error = NULL
        WHERE id = ?2 AND chat_id = ?3 AND status = 'expired'`,
     )

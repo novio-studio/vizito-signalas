@@ -1,6 +1,6 @@
 import type { WatchCriteria } from "../check/criteria";
 import { escapeHtml } from "../check/digest";
-import { GROUP_START_COST, oldestGroupAge, STALE_ALERT_MS, SUBREQUEST_BUDGET } from "../check/run";
+import { ALERT_RESERVE, GROUP_START_COST, oldestGroupAge, STALE_ALERT_MS, SUBREQUEST_BUDGET } from "../check/run";
 import { CHECK_INTERVAL_MIN, DAY_MS, vilniusDate, vilniusTime } from "../check/time";
 import { vilniusDateTime } from "./texts";
 
@@ -168,7 +168,7 @@ async function queue(db: D1Database, now: number): Promise<string> {
     .all<{ query_key: string; watches: number; sample: string; last_run_at: number | null; backoff_until: number | null }>();
   if (rows.results.length === 0) return "<b>🗂 Eilė</b>\nAktyvių užklausų grupių nėra.";
 
-  const perRun = Math.floor(SUBREQUEST_BUDGET / GROUP_START_COST);
+  const perRun = Math.floor((SUBREQUEST_BUDGET - ALERT_RESERVE) / GROUP_START_COST);
   const lines = [
     `<b>🗂 Eilė</b> (${rows.results.length} gr.; viršuje – kitos tikrinamos; paleidimas kas 5 min., jame telpa iki ~${perRun} gr.; grupė tikrinama kas ${CHECK_INTERVAL_MIN} min.)`,
   ];

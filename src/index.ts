@@ -2,6 +2,7 @@ import { handleWebhook, setupWebhook, WEBHOOK_PATH } from "./bot/webhook";
 import { runChecks } from "./check/run";
 import { WatchLimitError } from "./db/watches";
 import { clearDemo, createDemo, DemoError } from "./dev/demo";
+import { forgetSlot } from "./dev/forget";
 import { ageWatch, seed, unseed } from "./dev/seed";
 import { setSimulatedFailure } from "./dev/simulate";
 import type { Env } from "./env";
@@ -36,6 +37,12 @@ export default {
       if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
       const untilDate = await ageWatch(env.DB, id);
       return Response.json(untilDate ? { id, until_date: untilDate } : { id, error: "no active or paused watch with this id" }, { status: untilDate ? 200 : 404 });
+    }
+    if (env.DEV_MODE === "1" && request.method === "GET" && url.pathname === "/dev/forget-slot") {
+      const id = Number(url.searchParams.get("id"));
+      if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: "id must be a positive integer" }, { status: 400 });
+      const forgotten = await forgetSlot(env.DB, id);
+      return Response.json(forgotten ?? { id, error: "no active watch with this id, or no cached never-sent slot for it yet" }, { status: forgotten ? 200 : 404 });
     }
     if (env.DEV_MODE === "1" && request.method === "GET" && (url.pathname === "/dev/demo" || url.pathname === "/dev/demo-clear")) {
       const text = (body: unknown, status = 200) =>

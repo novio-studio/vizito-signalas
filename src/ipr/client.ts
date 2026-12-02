@@ -28,6 +28,11 @@ export interface SummaryQuery {
   specialistId?: number;
   paymentType: number;
   referralNeedType: number;
+  /** Only this service (the portal's own filter). */
+  healthcareServiceId?: number | string;
+  /** Only slots from leftBound to rightBound (epoch ms, inclusive): counts and earliest time cover just this range. */
+  leftBound?: number;
+  rightBound?: number;
 }
 
 export interface SummaryGroup {

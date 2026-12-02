@@ -3,10 +3,11 @@ import { queryKey, type WatchCriteria } from "../src/check/criteria";
 import { digestMessage, escapeHtml, lithuanianDay, shortOrganization, titleCaseName, type DigestSlot } from "../src/check/digest";
 import { limitConcurrency } from "../src/budget";
 import { runAdminCommand } from "../src/bot/admin";
-import { GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
+import { ALERT_RESERVE, GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
 import { vilniusEndOfDay } from "../src/check/time";
-import { createWatch, ensureUser, MAX_ACTIVE_WATCHES, setNotifyAny, setWatchStatus, WatchLimitError } from "../src/db/watches";
+import { createWatch, ensureUser, findDuplicateWatch, MAX_ACTIVE_WATCHES, setNotifyAny, setWatchStatus, WatchLimitError } from "../src/db/watches";
 import type { Env } from "../src/env";
+import { forgetSlot } from "../src/dev/forget";
 import { setSimulatedFailure } from "../src/dev/simulate";
 import { createTestDb } from "./d1";
 
@@ -23,35 +24,49 @@ const lt = (local: string) => Date.parse(local + ":00+02:00");
 const CARDIO: WatchCriteria = { municipalityId: 6, organizationId: ORG, professionCode: 221221, paymentType: 0, referralNeedType: 0 };
 const JONAITIS: WatchCriteria = { municipalityId: 6, organizationId: ORG, specialistId: 9000000001, paymentType: 0, referralNeedType: 0 };
 
+interface Slot {
+  id: number;
+  date: number;
+  doctorId?: number;
+  doctor?: string;
+  /** Slot-level names; IPR leaves `type` null there. */
+  fundName?: string;
+  referralName?: string;
+}
 interface Group {
   serviceId: number;
   name: string;
-  earliest: number;
+  slots: Slot[];
   practitionerId?: number | null;
   /** Summary fundType.type, default "N" (Ligonių kasos). */
   fund?: string;
   /** Summary referralNeed.type, default "T" (Su siuntimu). */
   referral?: string;
 }
-interface Slot {
-  id: number;
-  date: number;
-  doctorId?: number;
-  doctor?: string;
-  service?: string;
-  /** Slot-level names; IPR leaves `type` null there. */
-  fundName?: string;
-  referralName?: string;
-}
 
-/** Programmable fake of IPR + Telegram. Records every request. */
+const vilniusDay = (ms: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vilnius" }).format(ms);
+
+/**
+ * Programmable fake of IPR + Telegram, driven by one list of slots per summary group, so the summary
+ * (whole window or a service × range), the calendar and the day lists always agree. Records every request.
+ */
 class FakeNet {
   calls: { url: URL; body?: any }[] = [];
-  summary: (q: URLSearchParams) => Group[] = () => [];
-  calendar: (q: URLSearchParams) => number[] = () => [];
-  slots: (q: URLSearchParams) => Slot[] = () => [];
+  groups: Group[] = [];
   iprStatus = 200;
   telegramOk = true;
+
+  private inBounds(q: URLSearchParams, t: number): boolean {
+    const left = q.get("leftBound");
+    const right = q.get("rightBound");
+    return (left === null || t >= Number(left)) && (right === null || t <= Number(right));
+  }
+
+  /** The group's slots the query can see: a doctor search only sees that doctor's slots. */
+  private slotsOf(g: Group | undefined, q: URLSearchParams): Slot[] {
+    const doctor = q.get("specialistId") ?? q.get("practitionerId");
+    return (g?.slots ?? []).filter((s) => this.inBounds(q, s.date) && (doctor === null || String(s.doctorId ?? 9000000001) === doctor));
+  }
 
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -65,9 +80,13 @@ class FakeNet {
     if (this.iprStatus !== 200) return new Response("err", { status: this.iprStatus });
     const q = url.searchParams;
     switch (url.pathname) {
-      case "/api/searches/appointments/times":
-        return Response.json({
-          data: this.summary(q).map((g) => ({
+      case "/api/searches/appointments/times": {
+        const service = q.get("healthcareServiceId");
+        const data = this.groups
+          .filter((g) => service === null || String(g.serviceId) === service)
+          .map((g) => ({ g, slots: this.slotsOf(g, q) }))
+          .filter(({ slots }) => slots.length > 0)
+          .map(({ g, slots }) => ({
             practitionerId: g.practitionerId ?? null,
             healthcareServiceId: g.serviceId,
             healthcareServiceName: g.name,
@@ -75,25 +94,32 @@ class FakeNet {
             referralNeed: { type: g.referral ?? "T", name: null },
             organizationId: ORG,
             organizationName: "Kauno klinikos",
-            earliestTime: g.earliest,
-            periodTimesCount: 3,
+            earliestTime: Math.min(...slots.map((s) => s.date)),
+            periodTimesCount: slots.length,
             appointmentMethodId: 1,
-          })),
-          links: { next: "x" },
-          meta: {},
-        });
-      case "/api/appointments/dates/public":
-        return Response.json(this.calendar(q).map((appointmentDate) => ({ appointmentDate })));
-      case "/api/appointments/public":
+          }));
+        return Response.json({ data, links: { next: "x" }, meta: {} });
+      }
+      case "/api/appointments/dates/public": {
+        const g = this.groups.find((x) => String(x.serviceId) === q.get("healthCareServiceId"));
+        const days = [...new Set(this.slotsOf(g, q).map((s) => vilniusDay(s.date)))];
+        return Response.json(days.map((d) => ({ appointmentDate: lt(d + "T00:00") })));
+      }
+      case "/api/appointments/public": {
+        const g = this.groups.find((x) => String(x.serviceId) === q.get("healthCareServiceId"));
+        const day = vilniusDay(Number(q.get("date")));
         return Response.json({
-          data: this.slots(q).map((s) => ({
-            id: s.id,
-            date: s.date,
-            specialist: { id: s.doctorId ?? 9000000001, fullName: s.doctor ?? "Jonas Jonaitis" },
-            ...(s.fundName !== undefined && { fundType: { type: null, name: s.fundName, isEnabled: null } }),
-            ...(s.referralName !== undefined && { referralNeed: { type: null, name: s.referralName, isEnabled: null } }),
-          })),
+          data: this.slotsOf(g, q)
+            .filter((s) => vilniusDay(s.date) === day)
+            .map((s) => ({
+              id: s.id,
+              date: s.date,
+              specialist: { id: s.doctorId ?? 9000000001, fullName: s.doctor ?? "Jonas Jonaitis" },
+              ...(s.fundName !== undefined && { fundType: { type: null, name: s.fundName, isEnabled: null } }),
+              ...(s.referralName !== undefined && { referralNeed: { type: null, name: s.referralName, isEnabled: null } }),
+            })),
         });
+      }
     }
     return new Response("not found", { status: 404 });
   };
@@ -101,6 +127,9 @@ class FakeNet {
   count = (path: string) => this.calls.filter((c) => c.url.pathname === path).length;
   get summaryCalls() {
     return this.calls.filter((c) => c.url.pathname === "/api/searches/appointments/times");
+  }
+  get dayCalls() {
+    return this.calls.filter((c) => c.url.pathname === "/api/appointments/public").map((c) => vilniusDay(Number(c.url.searchParams.get("date"))));
   }
   get messages() {
     return this.calls.filter((c) => c.url.hostname === "api.telegram.org").map((c) => c.body);
@@ -125,12 +154,12 @@ beforeEach(async () => {
   await ensureUser(db, USER, false, NOW);
 });
 
-/** A single adult cardiology group whose calendar has one day with the given slots. */
-function oneDay(day: string, slots: Slot[], name = "Kardiologija (Bendroji) II lygis") {
-  net.summary = () => [{ serviceId: 145, name, earliest: slots[0]?.date ?? lt(day + "T08:00") }];
-  net.calendar = () => [lt(day + "T00:00")];
-  net.slots = () => slots;
+/** A single adult cardiology group with the given slots. */
+function oneDay(_day: string, slots: Slot[], name = "Kardiologija (Bendroji) II lygis") {
+  net.groups = [{ serviceId: 145, name, slots }];
 }
+/** One group "Kardio" with these slots. */
+const kardio = (slots: Slot[], extra: Partial<Group> = {}) => (net.groups = [{ serviceId: 145, name: "Kardio", slots, ...extra }]);
 
 describe("checking flow", () => {
   it("empty summary is a success with no messages", async () => {
@@ -161,9 +190,9 @@ describe("checking flow", () => {
     ]);
     expect(await row("SELECT appointment_id FROM notified WHERE watch_id = ?", id)).toEqual({ appointment_id: "9001" });
     expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-01T09:40")).toISOString() });
-    // Calendar uses group-derived filters and starts at the group's earliest time.
+    // The calendar uses entry-derived filters and covers the whole window, from now.
     const cal = net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams;
-    expect(Object.fromEntries(cal)).toMatchObject({ paymentType: "1", referralNeedType: "1", healthCareServiceId: "145", leftBound: String(lt("2026-12-01T09:40")) });
+    expect(Object.fromEntries(cal)).toMatchObject({ paymentType: "1", referralNeedType: "1", healthCareServiceId: "145", leftBound: String(NOW) });
   });
 
   it("ignores children's services unless the watch asks for them", async () => {
@@ -204,26 +233,24 @@ describe("checking flow", () => {
     expect(net.messages).toHaveLength(0);
   });
 
-  it("fetches slots only for the earliest 2 calendar dates", async () => {
+  it("a new watch's first look fetches the earliest 2 days; later days are not fetched once the frontier is before them", async () => {
     await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
-    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-01T08:00") }];
-    net.calendar = () => [lt("2026-12-03T00:00"), lt("2026-12-01T00:00"), lt("2026-12-02T00:00")];
-    net.slots = (q) => [{ id: Number(q.get("date")), date: Number(q.get("date")) + 9 * 3600_000 }];
-    await run();
-    const days = net.calls.filter((c) => c.url.pathname === "/api/appointments/public").map((c) => Number(c.url.searchParams.get("date")));
-    expect(days).toEqual([lt("2026-12-01T00:00"), lt("2026-12-02T00:00")]);
+    kardio(["2026-12-03", "2026-12-01", "2026-12-02"].map((d, i) => ({ id: i + 1, date: lt(d + "T09:00") })));
+    const report = await run();
+    expect(net.dayCalls).toEqual(["2026-12-01", "2026-12-02"]);
+    expect(report.daysRefreshed).toBeUndefined();
+    expect(net.messages[0].text).not.toContain("gruodžio 3 d.");
+    // Open-ended watch: the window ends OPEN_END_DAYS (365) days ahead.
     const cal = net.calls.find((c) => c.url.pathname === "/api/appointments/dates/public")!.url.searchParams;
-    expect(Number(cal.get("rightBound"))).toBe(lt("2026-12-01T08:00") + 31 * 86_400_000 - 1);
+    expect(Number(cal.get("rightBound"))).toBe(vilniusEndOfDay("2027-11-20"));
   });
 
   it(`one digest per run with the ${MAX_SLOTS_PER_DIGEST} earliest slots, grouped by date`, async () => {
     const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
-    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-01T08:00") }];
-    net.calendar = () => [lt("2026-12-01T00:00"), lt("2026-12-02T00:00")];
-    net.slots = (q) =>
-      Number(q.get("date")) === lt("2026-12-01T00:00")
-        ? [12, 9, 8, 11].map((h) => ({ id: h, date: lt(`2026-12-01T${String(h).padStart(2, "0")}:00`), doctor: "RŪTA ČEPAITĖ-ŠEŠKĖ" }))
-        : [10, 9].map((h) => ({ id: 100 + h, date: lt(`2026-12-02T${String(h).padStart(2, "0")}:00`), doctor: h === 9 ? "ĖGLĖ ŪSAITĖ" : "JONAS ŽUKAS" }));
+    kardio([
+      ...[12, 9, 8, 11].map((h) => ({ id: h, date: lt(`2026-12-01T${String(h).padStart(2, "0")}:00`), doctor: "RŪTA ČEPAITĖ-ŠEŠKĖ" })),
+      ...[10, 9].map((h) => ({ id: 100 + h, date: lt(`2026-12-02T${String(h).padStart(2, "0")}:00`), doctor: h === 9 ? "ĖGLĖ ŪSAITĖ" : "JONAS ŽUKAS" })),
+    ]);
     const report = await run();
     expect(report.notificationsSent).toBe(1);
     expect(net.messages).toHaveLength(1);
@@ -267,10 +294,7 @@ describe("checking flow", () => {
 
     // Cancellation frees an earlier slot: one digest with just that slot.
     net.reset();
-    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-03T08:30") }];
-    net.calendar = () => [lt("2026-12-03T00:00"), lt("2026-12-10T00:00")];
-    net.slots = (q) =>
-      Number(q.get("date")) === lt("2026-12-03T00:00") ? [{ id: 3, date: lt("2026-12-03T08:30") }] : [...base, { id: 2, date: lt("2026-12-10T11:00") }];
+    kardio([{ id: 3, date: lt("2026-12-03T08:30") }, ...base, { id: 2, date: lt("2026-12-10T11:00") }]);
     expect((await run({ now: NOW + 30 * 60_000 })).notificationsSent).toBe(1);
     expect(net.messages).toHaveLength(1);
     expect(net.messages[0].text).toContain("<b>08:30</b> – ");
@@ -279,15 +303,15 @@ describe("checking flow", () => {
     expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-03T08:30")).toISOString() });
   });
 
-  it("notify_mode 'any': later never-sent slots are sent, a sent slot never again", async () => {
+  it("notify_mode 'any': a slot appearing later on an existing day is sent, a sent slot never again", async () => {
     const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
     const base = [{ id: 1, date: lt("2026-12-10T10:00") }];
     oneDay("2026-12-10", base);
     await run();
     expect(net.messages).toHaveLength(1);
 
-    // "Netinka – ieškoti toliau": the later slot that the frontier rule would hold back is now sent, alone.
-    expect(await setNotifyAny(db, USER, id)).toBe("switched");
+    // "Netinka – ieškoti toliau": a later slot that the frontier rule would hold back is now sent, alone.
+    expect(await setNotifyAny(db, USER, id, NOW + MIN)).toBe("switched");
     net.reset();
     oneDay("2026-12-10", [...base, { id: 2, date: lt("2026-12-10T11:00") }]);
     expect((await run({ now: NOW + 15 * 60_000 })).notificationsSent).toBe(1);
@@ -315,14 +339,15 @@ describe("checking flow", () => {
 
   it("tags: slot-level names win, summary type codes are the fallback", async () => {
     await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
-    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2026-12-01T08:00"), fund: "M", referral: "T" }];
-    net.calendar = () => [lt("2026-12-01T00:00")];
-    net.slots = () => [
-      { id: 1, date: lt("2026-12-01T08:00") }, // summary codes: M + T
-      { id: 2, date: lt("2026-12-01T09:00"), fundName: "Ligonių kasos", referralName: "Su siuntimu" },
-      { id: 3, date: lt("2026-12-01T10:00"), fundName: "Pacientas", referralName: "Be siuntimo" },
-      { id: 4, date: lt("2026-12-01T11:00"), fundName: "Ligonių kasos", referralName: "Be siuntimo" },
-    ];
+    kardio(
+      [
+        { id: 1, date: lt("2026-12-01T08:00") }, // summary codes: M + T
+        { id: 2, date: lt("2026-12-01T09:00"), fundName: "Ligonių kasos", referralName: "Su siuntimu" },
+        { id: 3, date: lt("2026-12-01T10:00"), fundName: "Pacientas", referralName: "Be siuntimo" },
+        { id: 4, date: lt("2026-12-01T11:00"), fundName: "Ligonių kasos", referralName: "Be siuntimo" },
+      ],
+      { fund: "M", referral: "T" },
+    );
     await run();
     expect(net.messages[0].text.match(/<i>.*<\/i>/g)).toEqual([
       "<i>Kardio · reikia siuntimo · mokamas</i>",
@@ -334,10 +359,10 @@ describe("checking flow", () => {
 
   it("until_date is still respected together with the frontier", async () => {
     await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2027-03-15" }, NOW);
-    oneDay("2027-03-16", [{ id: 1, date: lt("2027-03-16T09:00") }]);
-    net.summary = () => [{ serviceId: 145, name: "Kardio", earliest: lt("2027-03-14T09:00") }];
-    net.calendar = () => [lt("2027-03-14T00:00"), lt("2027-03-16T00:00")];
-    net.slots = (q) => [{ id: Number(q.get("date")), date: Number(q.get("date")) + 9 * 3600_000 }];
+    kardio([
+      { id: 1, date: lt("2027-03-14T09:00") },
+      { id: 2, date: lt("2027-03-16T09:00") },
+    ]);
     await run();
     expect(net.messages).toHaveLength(1);
     expect(net.messages[0].text).toContain("kovo 14 d.");
@@ -503,28 +528,26 @@ describe("checking flow", () => {
     expect(net.messages[0].text).toContain("Jonas Jonaitis · Kauno klinikos\n");
   });
 
-  it("stops starting groups at the subrequest budget; deferred groups go first next run", async () => {
+  it("never uses more than 40 requests per run, admin alerts included; deferred groups go first next run", async () => {
     expect(SUBREQUEST_BUDGET).toBe(40);
-    const keys: string[] = [];
-    for (let i = 0; i < 12; i++) {
-      const criteria = { ...JONAITIS, specialistId: 1000 + i };
-      await createWatch(db, { chatId: ADMIN, criteria, untilDate: null }, NOW);
-      keys.push(await queryKey(criteria));
-    }
+    for (let i = 0; i < 12; i++) await createWatch(db, { chatId: ADMIN, criteria: { ...JONAITIS, specialistId: 1000 + i }, untilDate: null }, NOW);
     // Each group costs 4: summary + calendar + 1 day + 1 Telegram message.
-    net.summary = () => [{ serviceId: 1, name: "Konsultacija", earliest: lt("2026-12-01T10:00") }];
-    net.calendar = () => [lt("2026-12-01T00:00")];
-    net.slots = (q) => [{ id: Number(q.get("practitionerId")), date: lt("2026-12-01T10:00"), doctorId: Number(q.get("practitionerId")) }];
+    kardio(Array.from({ length: 12 }, (_, i) => ({ id: i + 1, date: lt("2026-12-01T10:00"), doctorId: 1000 + i })));
 
-    const first = await run();
-    expect(first).toMatchObject({ groupsChecked: 10, groupsDeferred: 2, subrequests: 40, notificationsSent: 10 });
+    // First run 31 min after the watches were made: the stale-check alert is due as well.
+    const first = await run({ now: NOW + 31 * MIN });
     expect(GROUP_START_COST).toBe(4);
-    const started = net.summaryCalls.map((c) => c.url.searchParams.get("specialistId"));
-    expect(started).toEqual(Array.from({ length: 10 }, (_, i) => String(1000 + i)));
+    expect(ALERT_RESERVE).toBe(2);
+    // 9 groups × 4 = 36; a 10th would leave less than the 2 kept for alerts. Then the alert itself.
+    expect(first).toMatchObject({ groupsChecked: 9, groupsDeferred: 3, notificationsSent: 9, subrequests: 37 });
+    expect(net.calls.length).toBe(first.subrequests);
+    expect(net.messages.at(-1).text).toContain("tikrinimas vėluoja");
+    expect(net.summaryCalls.map((c) => c.url.searchParams.get("specialistId"))).toEqual(Array.from({ length: 9 }, (_, i) => String(1000 + i)));
 
     net.reset();
-    await run({ now: NOW + 15 * 60_000 });
-    expect(net.summaryCalls.slice(0, 2).map((c) => c.url.searchParams.get("specialistId"))).toEqual(["1010", "1011"]);
+    const second = await run({ now: NOW + 36 * MIN });
+    expect(second.subrequests).toBeLessThanOrEqual(SUBREQUEST_BUDGET);
+    expect(net.summaryCalls.slice(0, 3).map((c) => c.url.searchParams.get("specialistId"))).toEqual(["1009", "1010", "1011"]);
     expect(await row("SELECT COUNT(*) AS n FROM search_runs WHERE last_run_at IS NOT NULL")).toEqual({ n: 12 });
   });
 
@@ -563,55 +586,57 @@ describe("spreading and skipping", () => {
     await createWatch(db, { chatId: ADMIN, criteria: CARDIO, untilDate: null }, NOW + MIN);
     net.reset();
     await run({ now: NOW + 5 * MIN });
-    // The summary is unchanged, but the new watch has never seen the details: they are fetched.
-    expect(detailCalls()).toBe(2);
+    // The summary is unchanged, so the cached day is confirmed: the new watch's first digest needs no extra request.
+    expect(net.summaryCalls).toHaveLength(1);
+    expect(detailCalls()).toBe(0);
     expect(net.messages.map((m) => m.chat_id)).toEqual([ADMIN]);
   });
 
-  // Another doctor's slot: the specialist watch gets nothing, so no frontier cuts the search short.
-  const otherDoctor = { id: 1, date: lt(DAY + "T10:00"), doctorId: 42, doctor: "Kitas" };
-
-  it("skips calendar/slot calls while the summary group is unchanged, for up to 60 min", async () => {
-    await createWatch(db, { chatId: USER, criteria: JONAITIS, untilDate: null }, NOW);
-    oneDay(DAY, [otherDoctor]);
+  it("an unchanged summary costs one request; cached days are refreshed only from the leftover budget, after an hour", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    oneDay(DAY, [{ id: 1, date: lt(DAY + "T10:00") }]);
     await run();
     expect(detailCalls()).toBe(2);
+    // An 'any' watch keeps the whole window cached (an 'earlier' one only what is before its frontier).
+    await setNotifyAny(db, USER, id, NOW + MIN);
 
     for (const minutes of [15, 30, 45]) {
       net.reset();
-      const report = await run({ now: NOW + minutes * MIN });
-      expect(report).toMatchObject({ groupsChecked: 1, subrequests: 1, detailsSkipped: 1 });
+      expect(await run({ now: NOW + minutes * MIN })).toMatchObject({ groupsChecked: 1, subrequests: 1 });
     }
-    // 60 min after the last detail fetch: fetched again even though nothing changed.
     net.reset();
-    expect(await run({ now: NOW + 60 * MIN })).toMatchObject({ subrequests: 3 });
-    expect(detailCalls()).toBe(2);
+    expect(await run({ now: NOW + 60 * MIN })).toMatchObject({ subrequests: 2, daysRefreshed: 1 });
+    expect(net.dayCalls).toEqual([DAY]);
   });
 
-  it("a changed earliest time or slot count fetches the details again", async () => {
-    await createWatch(db, { chatId: USER, criteria: JONAITIS, untilDate: null }, NOW);
-    oneDay(DAY, [otherDoctor]);
+  it("'any' watch: a slot appearing on an existing later day is located by halving, only that day is fetched, and only it is sent", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    const days = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
+    kardio(days.map((d, i) => ({ id: i + 1, date: lt(d + "T10:00") })));
     await run();
-
-    // Same earliest time, different count.
+    // First digest: the first look's 2 days. Then "Netinka – ieškoti toliau".
+    expect(net.messages).toHaveLength(1);
+    await setNotifyAny(db, USER, id, NOW + MIN);
+    // The leftover budget fills the other days as a baseline: nothing is sent for them.
     net.reset();
-    const fetchJson = net.fetch;
-    net.fetch = async (input, init) => {
-      const res = await fetchJson(input, init);
-      if (!String(input).includes("/searches/appointments/times")) return res;
-      const body = (await res.json()) as any;
-      body.data = body.data.map((g: any) => ({ ...g, periodTimesCount: 4 }));
-      return Response.json(body);
-    };
     await run({ now: NOW + 15 * MIN });
-    expect(detailCalls()).toBe(2);
-    net.fetch = fetchJson;
+    expect(await row("SELECT COUNT(*) AS n FROM search_dates")).toEqual({ n: 4 });
+    expect(net.messages).toHaveLength(0);
 
-    // An earlier slot appears: earliest time changed, details fetched, one digest.
+    net.groups[0]!.slots.push({ id: 9, date: lt("2026-12-03T15:00") });
     net.reset();
-    oneDay(DAY, [{ id: 2, date: lt(DAY + "T08:00") }, otherDoctor]);
     expect(await run({ now: NOW + 30 * MIN })).toMatchObject({ notificationsSent: 1 });
-    expect(detailCalls()).toBe(2);
+    // summary, calendar, range 12-01…12-02 (equal), range 12-03 (changed), then only 12-03 is fetched.
+    expect(net.calls.filter((c) => c.url.hostname !== "api.telegram.org").map((c) => c.url.pathname.split("/").slice(-2).join("/"))).toEqual([
+      "appointments/times",
+      "dates/public",
+      "appointments/times",
+      "appointments/times",
+      "appointments/public",
+    ]);
+    expect(net.dayCalls).toEqual(["2026-12-03"]);
+    expect(net.messages[0].text).toContain("<b>15:00</b>");
+    expect(net.messages[0].text).not.toContain("10:00");
   });
 
   it("a Telegram failure is retried on the next check instead of being skipped", async () => {
@@ -626,13 +651,13 @@ describe("spreading and skipping", () => {
 
   it("takes due groups oldest first until the budget is used", async () => {
     for (let i = 0; i < 12; i++) await createWatch(db, { chatId: ADMIN, criteria: { ...JONAITIS, specialistId: 2000 + i }, untilDate: null }, NOW);
-    // Summary only (no slots): each group costs 1 request; a group starts while 4 remain, so 8 fits 5 groups.
-    expect(await run({ budget: 8 })).toMatchObject({ groupsChecked: 5, groupsDeferred: 7 });
-    expect(await run({ now: NOW + 5 * MIN, budget: 8 })).toMatchObject({ groupsChecked: 5, groupsDeferred: 2 });
-    expect(await run({ now: NOW + 10 * MIN, budget: 8 })).toMatchObject({ groupsChecked: 2, groupsDeferred: 0 });
+    // Summary only (no slots): each group costs 1 request; a group starts while 4 + 2 (alerts) remain, so 10 fits 5 groups.
+    expect(await run({ budget: 10 })).toMatchObject({ groupsChecked: 5, groupsDeferred: 7 });
+    expect(await run({ now: NOW + 5 * MIN, budget: 10 })).toMatchObject({ groupsChecked: 5, groupsDeferred: 2 });
+    expect(await run({ now: NOW + 10 * MIN, budget: 10 })).toMatchObject({ groupsChecked: 2, groupsDeferred: 0 });
     // The first five are due again at +15 min.
     net.reset();
-    expect(await run({ now: NOW + 15 * MIN, budget: 8 })).toMatchObject({ groupsChecked: 5 });
+    expect(await run({ now: NOW + 15 * MIN, budget: 10 })).toMatchObject({ groupsChecked: 5 });
     expect(net.summaryCalls.map((c) => c.url.searchParams.get("specialistId"))).toEqual(["2000", "2001", "2002", "2003", "2004"]);
   });
 
@@ -655,8 +680,8 @@ describe("spreading and skipping", () => {
     // 8 groups, one per 5-min run: each waits 40 min.
     for (let i = 0; i < 8; i++) await createWatch(db, { chatId: ADMIN, criteria: { ...JONAITIS, specialistId: 3000 + i }, untilDate: null }, NOW);
     const alerts = () => net.messages.filter((m) => m.chat_id === String(ADMIN)).map((m) => m.text);
-    // One group per run (budget 4, a group starts only while 4 remain): every group gets older than 30 min.
-    for (let t = 0; t <= 60; t += 5) await run({ now: NOW + t * MIN, budget: 4 });
+    // One group per run (budget 6, a group starts only while 4 + 2 remain): every group gets older than 30 min.
+    for (let t = 0; t <= 60; t += 5) await run({ now: NOW + t * MIN, budget: 6 });
     expect(alerts()).toHaveLength(1);
     expect(alerts()[0]).toMatch(/seniausias patikrinimas prieš \d+ min\./);
 
@@ -669,6 +694,88 @@ describe("spreading and skipping", () => {
     expect(alerts()).toHaveLength(2);
     expect(alerts()[1]).toContain("vėl spėja");
     expect(await runAdminCommand(db, "health", NOW + 91 * MIN)).not.toContain("⚠️");
+  });
+});
+
+describe("coverage rules", () => {
+  it("baseline: slots on days first fetched later are never sent to an 'any' watch; a newly published day is", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    kardio(["2026-12-01", "2026-12-02", "2026-12-08", "2026-12-09"].map((d, i) => ({ id: i + 1, date: lt(d + "T10:00") })));
+    await run();
+    expect(net.messages).toHaveLength(1);
+    await setNotifyAny(db, USER, id, NOW + MIN);
+
+    // 12-08 and 12-09 existed all along: filled from the leftover budget, never sent.
+    net.reset();
+    await run({ now: NOW + 15 * MIN });
+    expect(net.dayCalls).toEqual(["2026-12-08", "2026-12-09"]);
+    expect(net.messages).toHaveLength(0);
+
+    // A day that was not in the calendar before is published: its slots are new.
+    net.groups[0]!.slots.push({ id: 7, date: lt("2026-12-05T11:00") }, { id: 8, date: lt("2026-12-05T12:00") });
+    net.reset();
+    expect(await run({ now: NOW + 30 * MIN })).toMatchObject({ notificationsSent: 1 });
+    expect(net.dayCalls).toEqual(["2026-12-05"]);
+    expect(net.messages[0].text.match(/<b>\d\d:\d\d<\/b>/g)).toEqual(["<b>11:00</b>", "<b>12:00</b>"]);
+  });
+
+  it("'any' watch: existing slots are never sent, also not right after the switch", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    // Six slots on one day: the first digest takes 5, the 6th stays unsent.
+    kardio([8, 9, 10, 11, 12, 13].map((h) => ({ id: h, date: lt(`2026-12-01T${String(h).padStart(2, "0")}:00`) })));
+    await run();
+    expect(net.messages[0].text).not.toContain("13:00");
+    await setNotifyAny(db, USER, id, NOW + MIN);
+    net.reset();
+    for (const m of [15, 30, 75]) await run({ now: NOW + m * MIN });
+    expect(net.messages).toHaveLength(0);
+  });
+
+  it("/dev/forget-slot: the next check sees that slot appear on an existing later day", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    kardio(["2026-12-01", "2026-12-02", "2026-12-08"].map((d, i) => ({ id: i + 1, date: lt(d + "T10:00") })));
+    await run();
+    await setNotifyAny(db, USER, id, NOW + MIN);
+    await run({ now: NOW + 15 * MIN }); // fills 12-08
+    expect(await forgetSlot(db, id)).toEqual({ watchId: id, day: "2026-12-08", slotId: "3", time: "10:00" });
+    net.reset();
+    expect(await run({ now: NOW + 20 * MIN })).toMatchObject({ groupsChecked: 1, notificationsSent: 1 });
+    expect(net.dayCalls).toEqual(["2026-12-08"]);
+  });
+
+  it("start date: the window, the calendar and the first look begin on it; earlier slots are never sent", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: "2026-12-20", startDate: "2026-12-05" }, NOW);
+    kardio([
+      { id: 1, date: lt("2026-12-01T09:00") },
+      { id: 2, date: lt("2026-12-04T23:30") },
+      { id: 3, date: lt("2026-12-05T08:00") },
+      { id: 4, date: lt("2026-12-21T08:00") },
+    ]);
+    await run();
+    const summary = net.summaryCalls[0]!.url.searchParams;
+    expect(Number(summary.get("leftBound"))).toBe(lt("2026-12-05T00:00"));
+    expect(Number(summary.get("rightBound"))).toBe(vilniusEndOfDay("2026-12-20"));
+    expect(net.dayCalls).toEqual(["2026-12-05"]);
+    expect(net.messages).toHaveLength(1);
+    expect(net.messages[0].text).toContain("gruodžio 5 d.");
+    expect(net.messages[0].text).not.toMatch(/gruodžio (1|4|21) d\./);
+    expect(await row("SELECT start_date FROM watches WHERE id = ?", id)).toEqual({ start_date: "2026-12-05" });
+
+    // A cancellation before the start date: not for this watch, even though it is earlier than the frontier.
+    net.groups[0]!.slots.push({ id: 5, date: lt("2026-12-03T09:00") });
+    net.reset();
+    expect(await run({ now: NOW + 15 * MIN })).toMatchObject({ notificationsSent: 0 });
+    expect(net.count("/api/appointments/dates/public")).toBe(0);
+  });
+
+  it("the start date is part of what makes two watches the same, and is not part of query_key", async () => {
+    const a = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null, startDate: "2026-12-05" }, NOW);
+    expect((await findDuplicateWatch(db, USER, CARDIO, null, "2026-12-05"))?.id).toBe(a);
+    expect(await findDuplicateWatch(db, USER, CARDIO, null, null)).toBeNull();
+    const b = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    const keys = await db.prepare("SELECT DISTINCT query_key FROM watches WHERE id IN (?, ?)").bind(a, b).all();
+    expect(keys.results).toHaveLength(1);
+    await expect(createWatch(db, { chatId: ADMIN, criteria: CARDIO, untilDate: "2026-12-01", startDate: "2026-12-05" }, NOW)).rejects.toBeInstanceOf(RangeError);
   });
 });
 
