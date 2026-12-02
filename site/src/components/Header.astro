@@ -1,51 +1,112 @@
 ---
-import { TELEGRAM_URL, hasSupport } from "../config";
+import { TELEGRAM_URL } from "../config";
 
 const links = [
   { href: "/#kaip-veikia", label: "Kaip veikia" },
-  { href: "/#duk", label: "DUK" },
+  { href: "/#galimybes", label: "Galimybės" },
   { href: "/privatumas", label: "Privatumas" },
-  ...(hasSupport ? [{ href: "/#paremti", label: "Paremti" }] : []),
+  { href: "/#duk", label: "DUK" },
 ];
+
+const path = Astro.url.pathname.replace(/\/$/, "");
 ---
 
-<header class="border-b border-brand-50">
-  <div
-    class="mx-auto flex max-w-6xl items-center justify-between gap-x-4 px-4 py-4 sm:px-6"
-  >
+<header class="relative mx-auto max-w-[1240px] px-5 py-4 sm:px-8 lg:py-[22px]">
+  <div class="flex items-center justify-between gap-4">
     <a
       href="/"
-      class="flex shrink-0 items-center gap-2.5 rounded-lg font-bold whitespace-nowrap text-brand-900"
+      class="flex min-h-11 shrink-0 items-center gap-2.5 rounded-lg text-[1.125rem] font-extrabold whitespace-nowrap text-heading hover:text-heading"
     >
-      <img src="/logo.svg" alt="" width="40" height="40" class="size-10" />
+      <img src="/logo.svg" alt="" width="34" height="34" class="size-[34px]" />
       <span>Vizito signalas</span>
     </a>
 
-    <div class="flex items-center gap-8">
-      <nav aria-label="Pagrindinė navigacija" class="hidden lg:block">
-        <ul class="flex items-center gap-7">
+    <div class="flex items-center gap-3 lg:gap-7">
+      <nav
+        id="site-nav"
+        aria-label="Pagrindinė navigacija"
+        class="absolute inset-x-0 top-[76px] z-20 hidden border-y border-line-soft bg-surface px-5 py-2 data-open:block sm:px-8 lg:static lg:block lg:border-0 lg:bg-transparent lg:p-0"
+      >
+        <ul class="flex flex-col lg:flex-row lg:items-center lg:gap-7">
           {
             links.map((link) => (
               <li>
                 <a
                   href={link.href}
-                  class="rounded text-ink-muted underline-offset-4 transition-colors hover:text-brand-900 hover:underline"
+                  aria-current={link.href === path ? "page" : undefined}
+                  class="flex min-h-11 items-center rounded text-[0.9375rem] font-semibold text-soft no-underline underline-offset-4 hover:text-heading hover:underline aria-[current=page]:text-heading"
                 >
                   {link.label}
                 </a>
               </li>
             ))
           }
+          <li class="py-3 sm:hidden">
+            <a href={TELEGRAM_URL} class="btn-accent w-full px-5 text-[0.9375rem]">
+              Atidaryti Telegram
+            </a>
+          </li>
         </ul>
       </nav>
 
-      <a
-        href={TELEGRAM_URL}
-        class="inline-flex shrink-0 items-center rounded-full bg-accent px-3.5 py-1.5 text-[1rem] font-bold whitespace-nowrap text-on-accent transition hover:brightness-95 sm:px-5 sm:py-2 sm:text-base"
-      >
-        <span class="sm:hidden">Telegram</span>
-        <span class="hidden sm:inline">Atidaryti Telegram</span>
+      <a href={TELEGRAM_URL} class="btn-accent hidden px-5 text-[0.9375rem] sm:inline-flex">
+        Atidaryti Telegram
       </a>
+
+      <button
+        type="button"
+        id="nav-toggle"
+        aria-controls="site-nav"
+        aria-expanded="false"
+        class="inline-flex size-11 cursor-pointer items-center justify-center rounded-[10px] border border-line text-heading lg:hidden"
+      >
+        <span class="sr-only">Meniu</span>
+        <!-- Menu icon from Tabler Icons (MIT, https://tabler.io/icons). -->
+        <svg
+          class="size-6"
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M4 6l16 0" />
+          <path d="M4 12l16 0" />
+          <path d="M4 18l16 0" />
+        </svg>
+      </button>
     </div>
   </div>
 </header>
+
+<script>
+  const toggle = document.getElementById("nav-toggle");
+  const nav = document.getElementById("site-nav");
+
+  if (toggle && nav) {
+    const setOpen = (open: boolean) => {
+      toggle.setAttribute("aria-expanded", String(open));
+      nav.toggleAttribute("data-open", open);
+    };
+
+    toggle.addEventListener("click", () => {
+      setOpen(toggle.getAttribute("aria-expanded") !== "true");
+    });
+
+    // Close after following an in-page link, and on Escape.
+    nav.addEventListener("click", (event) => {
+      if ((event.target as Element).closest("a")) setOpen(false);
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+  }
+</script>

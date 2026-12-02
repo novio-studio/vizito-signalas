@@ -24,11 +24,11 @@ const shots = [
 ];
 ---
 
-<section id="pranesimai" aria-labelledby="pranesimai-title" class="bg-brand-50">
+<section id="pranesimai" aria-labelledby="pranesimai-title" class="bg-surface">
   <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
     <h2
       id="pranesimai-title"
-      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-brand-900 sm:text-[2.5rem]"
+      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-heading sm:text-[2.5rem]"
     >
       Kaip atrodo pranešimai
     </h2>
@@ -39,7 +39,7 @@ const shots = [
           points.map((point) => (
             <li class="flex gap-3">
               <svg
-                class="mt-1 size-6 shrink-0 text-brand-700"
+                class="mt-1 size-6 shrink-0 text-link"
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 24 24"
                 fill="none"
@@ -62,7 +62,7 @@ const shots = [
         <div class="grid gap-4 @min-[336px]:grid-cols-2">
           {
             shots.map((shot) => (
-              <div class="overflow-hidden rounded-[24px] border border-brand-500/20 bg-white shadow-xl shadow-brand-900/10">
+              <div class="overflow-hidden rounded-[24px] border border-line bg-white shadow-xl shadow-black/10">
                 <img
                   class="block h-auto w-full"
                   src={shot.src}
@@ -76,7 +76,7 @@ const shots = [
             ))
           }
         </div>
-        <figcaption class="mt-4 text-center text-[0.875rem] leading-[1.5] text-ink-muted">
+        <figcaption class="mt-4 text-center text-[0.875rem] leading-[1.5] text-body">
           Ekrano nuotraukos iš bandomosios versijos. Laikai – tikri e.sveikata duomenys nuotraukos
           metu, gydytojų vardai paslėpti.
         </figcaption>

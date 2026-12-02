@@ -1,11 +1,12 @@
 ---
 import "../styles/global.css";
 
-// Self-hosted Inter 4.1, subset to Basic Latin, Lithuanian letters and the
-// punctuation the site uses (one file per weight). Imported as URLs so the
-// preload links and the @font-face rules point at the same hashed files.
-import inter400 from "../assets/fonts/inter-400.woff2?url";
-import inter700 from "../assets/fonts/inter-700.woff2?url";
+// Self-hosted Manrope (variable, one file per subset covers every weight),
+// from @fontsource-variable/manrope. Only the latin and latin-ext subsets are
+// loaded: together they cover Lithuanian. Imported as URLs so the preload links
+// and the @font-face rules point at the same hashed files.
+import manropeLatin from "@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2?url";
+import manropeLatinExt from "@fontsource-variable/manrope/files/manrope-latin-ext-wght-normal.woff2?url";
 
 interface Props {
   title?: string;
@@ -22,15 +23,24 @@ const {
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogImage = new URL("/og.png", Astro.site).href;
 
-const fontCss = (
-  [
-    [400, inter400],
-    [700, inter700],
-  ] as const
-)
+// Unicode ranges copied from @fontsource-variable/manrope/wght.css.
+const fontFaces = [
+  {
+    url: manropeLatinExt,
+    range:
+      "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF",
+  },
+  {
+    url: manropeLatin,
+    range:
+      "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD",
+  },
+];
+
+const fontCss = fontFaces
   .map(
-    ([weight, url]) =>
-      `@font-face{font-family:"Inter";font-style:normal;font-weight:${weight};font-display:swap;src:url(${url}) format("woff2")}`,
+    ({ url, range }) =>
+      `@font-face{font-family:"Manrope";font-style:normal;font-weight:200 800;font-display:swap;src:url(${url}) format("woff2");unicode-range:${range}}`,
   )
   .join("");
 ---
@@ -42,15 +52,16 @@ const fontCss = (
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#0A4A63" />
+    <meta name="theme-color" content="#06202B" />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <link rel="preload" href={inter400} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={inter700} as="font" type="font/woff2" crossorigin />
+    <!-- Both subsets render above the fold: Lithuanian letters (ą, č, ė, š, ž…) are in latin-ext. -->
+    <link rel="preload" href={manropeLatin} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={manropeLatinExt} as="font" type="font/woff2" crossorigin />
     <style is:inline set:html={fontCss} />
 
     <meta property="og:type" content="website" />

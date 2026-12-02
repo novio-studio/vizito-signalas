@@ -24,11 +24,11 @@ const items = [
 ];
 ---
 
-<section id="duk" aria-labelledby="duk-title" class="bg-brand-50">
+<section id="duk" aria-labelledby="duk-title" class="bg-surface">
   <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
     <h2
       id="duk-title"
-      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-brand-900 sm:text-[2.5rem]"
+      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-heading sm:text-[2.5rem]"
     >
       Dažni klausimai
     </h2>
@@ -36,11 +36,11 @@ const items = [
     <div class="mx-auto mt-10 max-w-3xl space-y-3 lg:mt-14">
       {
         items.map((item) => (
-          <details class="group rounded-card bg-white shadow-sm shadow-brand-900/5">
-            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-card px-5 py-4 font-bold text-brand-900 sm:px-6 [&::-webkit-details-marker]:hidden">
+          <details class="group rounded-card bg-surface-2 shadow-sm shadow-black/5">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-card px-5 py-4 font-bold text-heading sm:px-6 [&::-webkit-details-marker]:hidden">
               <span>{item.q}</span>
               <svg
-                class="size-6 shrink-0 text-brand-700 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                class="size-6 shrink-0 text-link transition-transform group-open:rotate-180 motion-reduce:transition-none"
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 24 24"
                 fill="none"
@@ -54,7 +54,7 @@ const items = [
                 <path d="M6 9l6 6l6 -6" />
               </svg>
             </summary>
-            <p class="px-5 pb-5 text-ink-muted sm:px-6">{item.a}</p>
+            <p class="px-5 pb-5 text-body sm:px-6">{item.a}</p>
           </details>
         ))
       }

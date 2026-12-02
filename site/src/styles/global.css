@@ -1,26 +1,52 @@
 @import "tailwindcss";
 
-/* Arial scaled to Inter's metrics, so swapping in Inter causes no layout shift. */
+/*
+ * Arial scaled to Manrope's metrics, so swapping in Manrope causes no layout
+ * shift. Two faces: Manrope gets wider with weight, so regular text is matched
+ * against Arial and bold text (headings, buttons) against Arial Bold.
+ * Widths: Manrope 920/2000 at 400 and 988/2000 at 800, Arial 904/2048 and
+ * Arial Bold 983/2048 (capsize-weighted average character width).
+ */
 @font-face {
-  font-family: "Inter Fallback";
+  font-family: "Manrope Fallback";
+  font-weight: 100 549;
   src: local("Arial"), local("ArialMT");
-  size-adjust: 107.12%;
-  ascent-override: 90.44%;
-  descent-override: 22.52%;
+  size-adjust: 104.21%;
+  ascent-override: 102.29%;
+  descent-override: 28.79%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Manrope Fallback";
+  font-weight: 550 900;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 102.92%;
+  ascent-override: 103.58%;
+  descent-override: 29.15%;
   line-gap-override: 0%;
 }
 
 @theme {
-  --color-brand-900: #0a4a63;
-  --color-brand-700: #0e6e8a;
-  --color-brand-500: #1489a8; /* decoration only, not for text */
-  --color-brand-50: #f2f8fa;
-  --color-accent: #f4a428;
-  --color-on-accent: #0a3a4e;
-  --color-ink: #0f2430;
-  --color-ink-muted: #4a6572;
+  --color-*: initial;
+  --color-white: #fff;
+  --color-black: #000;
 
-  --font-sans: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+  --color-page: #06202b;
+  --color-surface: #0a2c39; /* raised sections */
+  --color-surface-2: #0e3646; /* cards on top of a surface */
+  --color-line: #1e5468;
+  --color-line-soft: #143f50;
+  --color-heading: #fff;
+  --color-soft: #b9cfd8; /* nav links */
+  --color-body: #a9c2cc;
+  --color-muted: #8faab5;
+  --color-accent: #f4a428;
+  --color-on-accent: #06202b;
+  --color-link: #7fd3e8;
+  --color-link-hover: #b5e8f4;
+
+  --font-sans: "Manrope", "Manrope Fallback", ui-sans-serif, system-ui, sans-serif;
 
   /* 18px body text on every screen size. */
   --text-base: 1.125rem;
@@ -32,6 +58,7 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    color-scheme: dark;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -41,11 +68,26 @@
   }
 
   body {
-    @apply bg-white font-sans text-base text-ink antialiased;
+    @apply bg-page font-sans text-base text-body antialiased;
+  }
+
+  a {
+    color: var(--color-link);
+  }
+
+  a:hover {
+    color: var(--color-link-hover);
   }
 
   :focus-visible {
-    outline: 3px solid var(--color-brand-700);
+    outline: 3px solid var(--color-link);
     outline-offset: 3px;
+  }
+}
+
+@layer components {
+  /* Orange call-to-action button. */
+  .btn-accent {
+    @apply inline-flex min-h-11 items-center justify-center rounded-[10px] bg-accent font-extrabold text-on-accent no-underline transition-[filter] hover:text-on-accent hover:brightness-110 motion-reduce:transition-none;
   }
 }

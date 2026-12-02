@@ -1,76 +1,87 @@
 ---
 import { TELEGRAM_URL } from "../config";
+
+// Illustration only: a made-up example of a bot message, not real data.
+const days = [
+  { day: "Ketvirtadienis, gruodžio 10 d.", times: ["09:40", "11:20"], paid: false },
+  { day: "Pirmadienis, gruodžio 14 d.", times: ["14:00"], paid: true },
+];
+const times = days.flatMap((d) => d.times);
 ---
 
-<section class="mx-auto max-w-6xl px-4 pt-12 pb-20 sm:px-6 lg:pt-20 lg:pb-28">
-  <div class="grid items-center gap-14 lg:grid-cols-[1fr_auto] lg:gap-20">
-    <div class="max-w-2xl">
-      <h1
-        class="text-[2.25rem] leading-[1.15] font-bold tracking-tight text-brand-900 sm:text-5xl lg:text-[3.5rem]"
-      >
-        Laisvas vizitas pas gydytoją – sužinokite, kai tik jis atsiranda
-      </h1>
-      <p class="mt-6 max-w-xl text-ink-muted sm:text-[1.25rem]">
-        Nemokamas Telegram botas reguliariai tikrina e.sveikata ir parašo jums, kai pas pasirinktą
-        gydytoją atsiranda laisvas laikas. Užsiregistruojate patys – kaip įprasta.
-      </p>
+<section
+  aria-labelledby="hero-title"
+  class="mx-auto flex max-w-[1240px] flex-wrap items-center gap-14 px-5 pt-10 pb-20 sm:px-8 sm:pt-[72px] sm:pb-28"
+>
+  <div class="min-w-0 flex-[1_1_520px]">
+    <p class="mb-6 text-[0.875rem] font-bold tracking-[0.12em] text-accent uppercase">
+      Nemokamas e.sveikata laikų stebėjimas
+    </p>
+    <h1
+      id="hero-title"
+      class="text-[clamp(2.625rem,5.6vw,5rem)] leading-none font-extrabold tracking-[-0.035em] text-heading"
+    >
+      Laisvas vizitas atsiras. Sužinokite pirmi.
+    </h1>
+    <p class="mt-7 max-w-[560px] text-[1.25rem] leading-[1.55] text-body">
+      Kai kas nors atšaukia vizitą, laikas atsilaisvina neilgam. Vizito signalas stebi e.sveikata už
+      jus ir parašo į Telegram, kai tik jis pasirodo.
+    </p>
+    <div class="mt-10 flex flex-wrap items-center gap-5">
+      <a href={TELEGRAM_URL} class="btn-accent rounded-xl px-[30px] py-[18px] text-[1.0625rem]">
+        Pradėti stebėti
+      </a>
+      <p class="text-[0.9375rem] text-muted">Nemokamai · reikia tik Telegram · atviras kodas</p>
+    </div>
+  </div>
 
-      <div class="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-        <a
-          href={TELEGRAM_URL}
-          class="inline-flex w-full items-center justify-center rounded-full bg-accent px-7 py-3.5 font-bold text-on-accent shadow-sm transition hover:brightness-95 sm:w-auto"
-        >
-          Atidaryti Telegram
-        </a>
-        <a
-          href="#kaip-veikia"
-          class="inline-flex w-full items-center justify-center rounded-full border-2 border-brand-700 px-7 py-3 font-bold text-brand-700 transition hover:bg-brand-50 sm:w-auto"
-        >
-          Kaip tai veikia
-        </a>
+  <div class="min-w-0 flex-[1_1_400px]">
+    <figure
+      class="mx-auto flex max-w-[460px] flex-col gap-3 rounded-[28px] border border-line bg-linear-160 from-[#0e3a4b] to-surface p-6 shadow-[0_50px_100px_-40px_rgb(0_0_0/0.6)]"
+    >
+      <div class="flex items-center gap-3 border-b border-line pb-3.5">
+        <img src="/logo.svg" alt="" width="40" height="40" class="size-10" />
+        <div class="leading-[1.4]">
+          <p class="text-base font-extrabold text-heading">Vizito signalas</p>
+          <p class="text-[0.8125rem] text-muted">Telegram botas</p>
+        </div>
       </div>
 
-      <p class="mt-5 flex flex-wrap items-center text-[1rem] text-ink-muted">
-        <span class="whitespace-nowrap">Nemokamai</span>
-        <span class="mx-2" aria-hidden="true">·</span>
-        <span class="whitespace-nowrap">Reikia tik Telegram</span>
-        <span class="mx-2" aria-hidden="true">·</span>
-        <span class="whitespace-nowrap">Atviras kodas</span>
-      </p>
-    </div>
-
-    <div class="mx-auto w-full max-w-[420px] lg:max-w-[400px]">
       <div
-        class="overflow-hidden rounded-[24px] border border-brand-500/20 bg-white shadow-xl shadow-brand-900/10"
+        class="rounded-[18px_18px_18px_6px] bg-white px-5 py-[18px] text-[0.9375rem] leading-normal text-[#10232c]"
       >
-        <video
-          id="demo-video"
-          class="block aspect-[426/532] h-auto w-full"
-          src="/demo.mp4"
-          poster="/demo-poster.webp"
-          width="426"
-          height="532"
-          autoplay
-          muted
-          loop
-          playsinline
-          preload="metadata"
-          aria-label="Vaizdo įrašas be garso: Telegram pokalbyje Vizito signalas atsiunčia žinutę su laisvais vizito laikais pas pasirinktą gydytoją."
-        ></video>
-        <script is:inline>
-          if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            var stopDemo = function () {
-              var v = document.getElementById("demo-video");
-              if (!v) return;
-              v.autoplay = false;
-              v.pause();
-              v.controls = true;
-            };
-            if (document.readyState === "complete") stopDemo();
-            else window.addEventListener("load", stopDemo, { once: true });
-          }
-        </script>
+        <p class="font-extrabold">Atsirado laisvų laikų</p>
+        <p class="text-[#4b5b63]">Akių gydytojas · Kauno m.</p>
+        {
+          days.map((d, i) => (
+            <>
+              <p class:list={["font-bold", i === 0 ? "mt-3" : "mt-2.5"]}>{d.day}</p>
+              <p>
+                {d.times.join(" · ")}
+                {d.paid && <span class="text-[0.8125rem] text-[#8a5a0b]"> · mokamas</span>}
+              </p>
+            </>
+          ))
+        }
       </div>
-    </div>
+
+      <div class="grid grid-cols-3 gap-2">
+        {
+          times.map((t) => (
+            <span class="rounded-[10px] bg-[#133f50] px-1 py-[9px] text-center text-[0.8125rem] leading-[1.3] font-bold text-white">
+              Registruotis
+              <br />
+              {t}
+            </span>
+          ))
+        }
+      </div>
+      <span
+        class="rounded-[10px] bg-accent p-3 text-center text-[0.875rem] font-extrabold text-on-accent"
+      >
+        Netinka – ieškoti toliau
+      </span>
+      <figcaption class="mt-0.5 text-center text-[0.75rem] text-muted">Pranešimo pavyzdys</figcaption>
+    </figure>
   </div>
 </section>
