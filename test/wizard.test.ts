@@ -502,7 +502,7 @@ describe("any-institution watch in the check flow", () => {
     expect(digest.text).toContain("🗓️ 2026 m. lapkričio 25 d., trečiadienis\n<b>08:00</b> – Ona Onaitė\n<i>Klinika 0 · Oftalmologija (Suaugusiems)</i>");
     expect(digest.text).toContain("<i>Klinika 4 · Oftalmologija (Suaugusiems)</i>");
     expect(digest.text).not.toContain("📅");
-    expect(digest.reply_markup.inline_keyboard).toHaveLength(5);
+    expect(digest.reply_markup.inline_keyboard).toHaveLength(6);
   });
 
   it("stays within a tight budget and still sends the digest", async () => {
@@ -511,7 +511,7 @@ describe("any-institution watch in the check flow", () => {
     const report = await runChecks(env, { fetch: net.fetch, now: NOW, budget: 6, log: () => {} });
     // summary + 2 groups × (calendar + day) = 5, the 6th request is kept for Telegram.
     expect(report).toMatchObject({ groupsChecked: 1, groupsDeferred: 0, notificationsSent: 1, subrequests: 6 });
-    expect(net.tg("sendMessage")[0].reply_markup.inline_keyboard).toHaveLength(2);
+    expect(net.tg("sendMessage")[0].reply_markup.inline_keyboard).toHaveLength(3);
   });
 
   it("with a frontier, only groups earlier than it are opened", async () => {
@@ -1232,7 +1232,7 @@ describe("healthcare service step", () => {
       expect(digest.text.split("\n")[1]).toMatch(/^Kardiologas \(elektrofiziologija/);
       expect(digest.text).not.toContain("<i>"); // no tags, no institution: the line is omitted
       expect(digest.text).toContain("<b>09:00</b> – Ona Onaitė\n\nRegistracija");
-      expect(digest.reply_markup.inline_keyboard).toHaveLength(1);
+      expect(digest.reply_markup.inline_keyboard).toHaveLength(2);
     });
 
     it("watches sharing one summary: each gets only its own services", async () => {
@@ -1243,11 +1243,11 @@ describe("healthcare service step", () => {
       expect(opened().sort()).toEqual([31, 32, 33]);
       const [first, second] = net.tg("sendMessage");
       expect(first.text.split("\n")[1]).toBe("Kardiologas (bendra konsultacija) · Kauno klinikos");
-      expect(first.reply_markup.inline_keyboard).toHaveLength(1);
+      expect(first.reply_markup.inline_keyboard).toHaveLength(2);
       expect(first.text).toContain("<i>reikia siuntimo</i>");
       expect(second.text.split("\n")[1]).toBe("Kardiologas · Kauno klinikos");
       expect(second.text).toContain("<i>Kardiologija · reikia siuntimo</i>");
-      expect(second.reply_markup.inline_keyboard).toHaveLength(3);
+      expect(second.reply_markup.inline_keyboard).toHaveLength(4);
     });
 
     it("any-institution watch with one service: slots show only the institution", async () => {

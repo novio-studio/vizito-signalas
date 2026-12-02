@@ -61,7 +61,8 @@ atsiranda tinkamas laisvas laikas.
 - Leidžia pasirinkti vieną gydymo įstaigą arba bet kurią įstaigą jūsų mieste ar rajone.
 - Kas 15 minučių patikrina, ar neatsirado laisvų laikų.
 - Atsiunčia vieną žinutę su anksčiausiais laikais. Vėliau rašo tik tada, kai atsiranda dar ankstesnis laikas,
-  todėl žinučių nebus per daug.
+  todėl žinučių nebus per daug. Jei laikas netinka, paspauskite „Netinka – ieškoti toliau“ – tada botas praneš
+  apie visus naujus laikus, ne tik ankstesnius.
 - Pažymi, jei vizitui reikia siuntimo arba jei vizitas mokamas.
 - Kai baigiasi jūsų pasirinktas terminas, praneša ir pasiūlo stebėti dar mėnesį.
 - Vienu metu galite turėti iki 3 stebėjimų. Juos galite pristabdyti, vėl įjungti arba ištrinti

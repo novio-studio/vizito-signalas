@@ -121,6 +121,21 @@ export async function setWatchStatus(db: D1Database, chatId: number, watchId: nu
   return result.meta.changes > 0;
 }
 
+/**
+ * "Netinka – ieškoti toliau": from now on the watch reports every never-sent slot, not only earlier ones.
+ * Only the chat's own watch is changed. "already" when it was switched before, so a second press changes nothing.
+ * last_status is cleared so the next due run fetches slot details again instead of skipping an unchanged group:
+ * slots that were found earlier but never sent (later than the frontier) become eligible right away.
+ */
+export async function setNotifyAny(db: D1Database, chatId: number, watchId: number): Promise<"switched" | "already" | "not_found"> {
+  const result = await db
+    .prepare(`UPDATE watches SET notify_mode = 'any', last_status = NULL WHERE id = ?1 AND chat_id = ?2 AND notify_mode = 'earlier'`)
+    .bind(watchId, chatId)
+    .run();
+  if (result.meta.changes > 0) return "switched";
+  return (await getWatch(db, chatId, watchId)) ? "already" : "not_found";
+}
+
 /** A watch as shown in the bot's "my watches" list. */
 export interface WatchView {
   id: number;

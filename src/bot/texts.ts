@@ -9,6 +9,10 @@ export const CHECK_INTERVAL_MINUTES = CHECK_INTERVAL_MIN;
 export const BTN_NEW = "➕ Naujas stebėjimas";
 export const BTN_LIST = "📋 Mano stebėjimai";
 export const BTN_HELP = "❓ Pagalba";
+/** Last button of every digest: switches the watch to notify_mode 'any'. */
+export const BTN_KEEP_SEARCHING = "Netinka – ieškoti toliau";
+export const keepSearchingData = (watchId: number) => `m:${watchId}`;
+export const KEEP_SEARCHING_OK = "Gerai – toliau pranešiu apie visus naujus laikus, ne tik ankstesnius.";
 
 export const MENU: ReplyMarkup = {
   keyboard: [[{ text: BTN_NEW }], [{ text: BTN_LIST }], [{ text: BTN_HELP }]],
@@ -35,6 +39,7 @@ export const HELP_TEXT = `<b>❓ Kaip tai veikia</b>
 • Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir iki kada jums tinka vizitas.
 • Laisvų laikų e.sveikata ieškau kas ${CHECK_INTERVAL_MINUTES} minučių.
 • Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
+• Jei laikas netinka, paspauskite „${BTN_KEEP_SEARCHING}“ – tada pranešiu apie visus naujus laikus, ne tik ankstesnius.
 • Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
 • Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
 • Vienu metu galite turėti iki ${MAX_ACTIVE_WATCHES} aktyvių stebėjimų.

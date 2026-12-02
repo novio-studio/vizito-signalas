@@ -29,10 +29,7 @@ export function isFloodWait(error: unknown): error is TelegramError {
 export type Sleep = (ms: number) => Promise<void>;
 export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export interface InlineButton {
-  text: string;
-  url: string;
-}
+export type InlineButton = { text: string; url: string } | { text: string; callback_data: string };
 
 /** Calls a Bot API method and returns its `result`. Resolves only when Telegram answers ok:true. Never puts the token in errors. */
 export async function callTelegram<T = unknown>(fetchFn: typeof fetch, token: string, method: string, body: Record<string, unknown>): Promise<T> {
@@ -83,7 +80,7 @@ export async function callTelegramPatiently<T = unknown>(
   }
 }
 
-/** sendMessage body (plain text unless parseMode is set) with one URL button per row. */
+/** sendMessage body (plain text unless parseMode is set) with one inline button per row. */
 export function messageBody(chatId: number | string, text: string, buttons: InlineButton[] = [], parseMode?: "HTML"): Record<string, unknown> {
   const body: Record<string, unknown> = { chat_id: chatId, text, link_preview_options: { is_disabled: true } };
   if (parseMode) body.parse_mode = parseMode;

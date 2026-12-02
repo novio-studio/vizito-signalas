@@ -131,6 +131,7 @@ describe("messages", () => {
 • Pasirinkite gydytoją (specialybę arba konkretų gydytoją), vietą, gydymo įstaigą ir iki kada jums tinka vizitas.
 • Laisvų laikų e.sveikata ieškau kas 15 minučių.
 • Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
+• Jei laikas netinka, paspauskite „Netinka – ieškoti toliau“ – tada pranešiu apie visus naujus laikus, ne tik ankstesnius.
 • Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
 • Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
 • Vienu metu galite turėti iki 3 aktyvių stebėjimų.
@@ -199,6 +200,23 @@ describe("callback ownership", () => {
     await send(callback(ALICE, `dy:${aliceWatch}`, BOB));
     expect(await status(aliceWatch)).toBe("active");
     expect(calls.map((c) => c.method)).toEqual(["answerCallbackQuery"]);
+  });
+
+  it("Netinka – ieškoti toliau: only the owner switches the watch, a second press changes nothing", async () => {
+    const mode = async () => (await row<{ notify_mode: string }>("SELECT notify_mode FROM watches WHERE id = ?", aliceWatch))?.notify_mode;
+    await send(callback(BOB, texts.keepSearchingData(aliceWatch)));
+    expect(await mode()).toBe("earlier");
+    expect(sent()).toHaveLength(0);
+    expect(edits()).toHaveLength(0);
+
+    await send(callback(ALICE, texts.keepSearchingData(aliceWatch)));
+    expect(await mode()).toBe("any");
+    expect(sent().map((m) => [m.chat_id, m.text])).toEqual([[ALICE, texts.KEEP_SEARCHING_OK]]);
+    await send(callback(ALICE, texts.keepSearchingData(aliceWatch)));
+    expect(await mode()).toBe("any");
+    expect(sent()).toHaveLength(1);
+    expect(edits()).toHaveLength(0);
+    expect(answers()).toHaveLength(3);
   });
 
   it("owner can pause, resume and delete with confirmation", async () => {

@@ -6,7 +6,7 @@ import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
 import { countDaily } from "../db/stats";
 import { failingFetch, simulationMode } from "../dev/simulate";
-import { expiryNotice } from "../bot/texts";
+import { BTN_KEEP_SEARCHING, expiryNotice, keepSearchingData } from "../bot/texts";
 import { Notifier } from "./notifier";
 import { messageBody, type Sleep } from "./telegram";
 import { CHECK_INTERVAL_MIN, DAY_MS, vilniusDate, vilniusEndOfDay } from "./time";
@@ -85,6 +85,8 @@ interface WatchRow {
   until_date: string | null;
   /** Epoch ms of watches.frontier_at (stored as ISO), or null. */
   frontier: number | null;
+  /** 'earlier': only slots before the frontier; 'any': every slot never sent ("Netinka – ieškoti toliau"). */
+  notify_mode: "earlier" | "any";
   last_checked_at: number | null;
   last_status: string | null;
 }
@@ -414,7 +416,7 @@ async function releaseLock(db: D1Database, now: number): Promise<void> {
 async function loadGroups(db: D1Database, only: Set<number> | null = null): Promise<{ key: string; watches: WatchRow[]; run: RunRow | null }[]> {
   const watchRows = await db
     .prepare(
-      `SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at, last_checked_at, last_status FROM watches WHERE status = 'active' ORDER BY id`,
+      `SELECT id, chat_id, criteria_json, query_key, until_date, frontier_at, notify_mode, last_checked_at, last_status FROM watches WHERE status = 'active' ORDER BY id`,
     )
     .all<{
       id: number;
@@ -423,6 +425,7 @@ async function loadGroups(db: D1Database, only: Set<number> | null = null): Prom
       query_key: string;
       until_date: string | null;
       frontier_at: string | null;
+      notify_mode: string;
       last_checked_at: number | null;
       last_status: string | null;
     }>();
@@ -448,6 +451,7 @@ async function loadGroups(db: D1Database, only: Set<number> | null = null): Prom
       query_key: row.query_key,
       until_date: row.until_date,
       frontier: frontier !== null && Number.isFinite(frontier) ? frontier : null,
+      notify_mode: row.notify_mode === "any" ? "any" : "earlier",
       last_checked_at: row.last_checked_at,
       last_status: row.last_status,
     });
@@ -530,8 +534,9 @@ async function searchGroup(
   // number of calendar lookups is bounded: by the remaining budget (keeping one request per watch
   // for its digest), by MAX_CALENDAR_GROUPS, and by stopping once later groups cannot matter.
   const reserve = watches.length;
-  const frontierCutoff = watches.every((w) => w.frontier !== null) ? Math.max(...watches.map((w) => w.frontier!)) : null;
-  const firstDigestOnly = watches.every((w) => w.frontier === null);
+  // An 'any' watch wants later slots too, so only a query whose watches are all 'earlier' with a frontier can stop early.
+  const frontierCutoff = watches.every((w) => w.notify_mode === "earlier" && w.frontier !== null) ? Math.max(...watches.map((w) => w.frontier!)) : null;
+  const firstDigestOnly = watches.every((w) => w.notify_mode === "earlier" && w.frontier === null);
   const found: number[] = [];
   let groupsLooked = 0;
 
@@ -599,7 +604,7 @@ function matches(watch: WatchRow, found: FoundSlot): boolean {
   if (isChildrenService(found.group.healthcareServiceName) && watch.criteria.includeChildren !== true) return false;
   if (!wantsService(watch.criteria, found.group.healthcareServiceId)) return false;
   if (watch.until_date !== null && found.slot.date > vilniusEndOfDay(watch.until_date)) return false;
-  if (watch.frontier !== null && found.slot.date >= watch.frontier) return false;
+  if (watch.notify_mode === "earlier" && watch.frontier !== null && found.slot.date >= watch.frontier) return false;
   if (watch.criteria.specialistId != null && found.practitionerId !== String(watch.criteria.specialistId)) return false;
   return true;
 }
@@ -697,7 +702,8 @@ async function notifyWatch(
     watch,
     fresh.map(([, found]) => found),
   );
-  const outcome = await notifier.send(watch.chat_id, messageBody(watch.chat_id, text, buttons, "HTML"));
+  const keepSearching = { text: BTN_KEEP_SEARCHING, callback_data: keepSearchingData(watch.id) };
+  const outcome = await notifier.send(watch.chat_id, messageBody(watch.chat_id, text, [...buttons, keepSearching], "HTML"));
   switch (outcome.kind) {
     case "budget":
       return { sent: 0, error: null, budgetExhausted: true };

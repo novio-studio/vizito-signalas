@@ -10,6 +10,7 @@ import {
   listWatches,
   recordConsent,
   removeGoneUser,
+  setNotifyAny,
   setWatchStatus,
   WatchLimitError,
 } from "../db/watches";
@@ -167,6 +168,15 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
     await ctx.api.edit(chatId, messageId, t.CONSENT_TEXT);
     if (consent[1]) return ctx.api.send(chatId, t.CONSENT_DECLINED, t.MENU);
     return startWizard(ctx, chatId);
+  }
+
+  // "Netinka – ieškoti toliau" on a digest. The digest itself is never edited; someone else's or a deleted watch is ignored.
+  const keep = /^m:(\d{1,15})$/.exec(data);
+  if (keep) {
+    const result = await setNotifyAny(ctx.db, chatId, Number(keep[1]));
+    if (result !== "switched") return ctx.api.answer(query.id, result === "already" ? t.KEEP_SEARCHING_OK : undefined);
+    await ctx.api.answer(query.id);
+    return ctx.api.send(chatId, t.KEEP_SEARCHING_OK);
   }
 
   const m = /^(p|r|d|dy|dn|x):(\d{1,15})$/.exec(data);

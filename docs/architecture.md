@@ -78,6 +78,7 @@ erDiagram
         TEXT last_status
         TEXT last_error
         TEXT frontier_at
+        TEXT notify_mode
         INTEGER expired_at
         INTEGER expiry_notice_sent
     }
@@ -141,7 +142,7 @@ rows explicitly.
 | Table            | What it holds                                                                                                                                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `users`          | One row per Telegram private chat that has written to the bot.                                                                                                                                                                 |
-| `watches`        | What a person looks for (`criteria_json`: municipality, optional institution, profession or doctor id, services, children flag, display labels), until date, status, last check result, and `frontier_at`.                  |
+| `watches`        | What a person looks for (`criteria_json`: municipality, optional institution, profession or doctor id, services, children flag, display labels), until date, status, last check result, `frontier_at` and `notify_mode`.                  |
 | `notified`       | Slot ids already sent for a watch, so nothing is sent twice.                                                                                                                                                                   |
 | `search_runs`    | One row per distinct summary query (`query_key`), shared by every watch that asks the same question: last run, failures, backoff, alert state.                                                                                |
 | `summary_groups` | What the last run saw per institution × service of a query, and when its calendar and slots were last fetched — the basis for skipping unchanged groups.                                                                      |
@@ -189,7 +190,10 @@ and date filters are applied afterwards.
      for its digest;
    - **digest**: for each watch, matching slots that were never sent and are earlier than its `frontier_at`
      are sorted by time and the first 5 sent as one message. Only after Telegram confirms delivery are the slot
-     ids written to `notified` and the frontier moved to the latest slot shown.
+     ids written to `notified` and the frontier moved to the latest slot shown. Every digest ends with a
+     **Netinka – ieškoti toliau** button (`m:<watch id>`); pressing it sets the watch's `notify_mode` from
+     `earlier` to `any`, after which the frontier no longer filters slots (nor stops the group loop early) and
+     every never-sent slot within the until date is eligible. Requests and limits are the same in both modes.
 6. **Finish.** Summary-group rows of queries with no active watch are dropped, the outage and stale-check
    alerts are evaluated, the lock is released, and a `check_run` line is logged and stored in `runs`.
 7. **Institutions refresh.** After the run, if it was not skipped, deferred nothing and used at most half the

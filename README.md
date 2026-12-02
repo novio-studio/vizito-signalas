@@ -63,7 +63,9 @@ appears. You then register yourself in e.sveikata, as usual.
   day, marked when a referral is needed or the visit is paid, each with its own **Registruotis** button that
   opens the slot in e.sveikata.
 - **Earlier-only follow-ups.** After the first message, the bot writes again only when a slot appears that is
-  earlier than the latest one it already showed you. No slot is reported twice.
+  earlier than the latest one it already showed you. If the times shown do not suit you, the
+  **Netinka – ieškoti toliau** button under every notification switches that watch to report every new slot
+  within its dates, not only earlier ones. No slot is reported twice.
 - **Expiry and extend.** When the until date passes, the watch ends with a short summary and a one-tap
   "watch one more month" button.
 - **Privacy-friendly `/delete`.** One command removes everything the bot stores about you. Users who block the
