@@ -77,6 +77,7 @@ Available only when `DEV_MODE=1`; all are `GET` and answer JSON. In production t
 | `/dev/simulate-ipr-failure?on=1`       | Every e.sveikata request fails as HTTP 503 (no real request is made) and every group is checked each run, so alerts can be tested quickly. `on=0` turns it off; the next run then checks every group once. |
 | `/dev/demo?chat=ID`                    | Replaces chat `ID`'s demo watches with three built from live e.sveikata reference data (Vilnius dermatovenerologist, Kaunas ENT for a child, ophthalmologist at one Vilnius institution), then checks just those right away and sends real digests to the chat. Answers with the watch ids and whether each found slots. |
 | `/dev/demo-clear?chat=ID`              | Deletes only chat `ID`'s demo watches and their `notified` rows.                                                    |
+| `/dev/forget-slot?id=N`                | Removes one never-sent cached slot of watch `N`'s group (on a later cached day if there is one) and makes the group due, so the next run sees that slot "appear" on an existing day. Answers with the day, time and slot id. Use it to test "Netinka – ieškoti toliau". |
 | `/probe`                               | Runs one fixed summary query against the public API and returns the groups found.                                  |
 
 `npm run probe` runs the same probe from the command line.
@@ -109,8 +110,9 @@ and a fake `fetch`, so they never contact e.sveikata or Telegram. All tests must
 npm run capacity
 ```
 
-Simulates 50, 200 and 500 query groups for 6 hours of 5-minute runs against a fake portal, then searches for
-the largest number of groups whose worst check age stays within 15 minutes, and prints the tables. See
+Simulates 50, 200 and 500 query groups for 6 hours of 5-minute runs against a fake portal with real slots
+(bookings, new slots, new days), then searches for the largest number of groups whose worst check age stays
+within 15 minutes, and prints the tables, including e.sveikata requests per check. See
 [Scheduling and capacity](architecture.md#scheduling-and-capacity) for the current results. Run it after any
 change to scheduling, the budget or the search logic.
 

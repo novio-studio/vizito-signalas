@@ -24,7 +24,7 @@ Patients in Lithuania look for free appointments in [e.sveikata](https://www.esv
 someone cancels, a slot opens up again — at an unpredictable moment, and often only for a short time. Finding
 one means opening the search again and again.
 
-Vizito signalas does the looking for you. Tell the bot which doctor you need, where, and until when; it checks
+Vizito signalas does the looking for you. Tell the bot which doctor you need, where, and for which dates; it checks
 the public appointment search regularly and sends you a message with a link as soon as a matching slot
 appears. You then register yourself in e.sveikata, as usual.
 
@@ -59,13 +59,17 @@ appears. You then register yourself in e.sveikata, as usual.
   any institution there, and — where an institution offers several — a specific service.
 - **Until date.** Any date, within 2 weeks, 1 month, 3 months, or a date you type. Only slots up to that day
   are reported.
+- **Start date ("Nuo kada").** From now, in 2 days, in a week, or a date you type. Only slots from that day
+  on are reported.
+- **The whole window.** Every check covers all days from the start to the until date, not only the first few.
 - **Digest notifications.** One message per watch per check with up to 5 of the earliest new slots, grouped by
   day, marked when a referral is needed or the visit is paid, each with its own **Registruotis** button that
   opens the slot in e.sveikata.
 - **Earlier-only follow-ups.** After the first message, the bot writes again only when a slot appears that is
   earlier than the latest one it already showed you. If the times shown do not suit you, the
-  **Netinka – ieškoti toliau** button under every notification switches that watch to report every new slot
-  within its dates, not only earlier ones. No slot is reported twice.
+  **Netinka – ieškoti toliau** button under every notification switches that watch to report every slot that
+  newly appears anywhere within its dates, not only earlier ones; slots that already existed are not sent. No
+  slot is reported twice.
 - **Expiry and extend.** When the until date passes, the watch ends with a short summary and a one-tap
   "watch one more month" button.
 - **Privacy-friendly `/delete`.** One command removes everything the bot stores about you. Users who block the
@@ -138,12 +142,13 @@ press to the Worker's webhook, which checks a secret header, answers at once and
 (the "new watch" wizard, your watches) in D1. Every 5 minutes a cron trigger starts a check run: watches that
 ask the same question share one search, each search is due again 15 minutes after its last check, and the
 oldest searches go first. For every due search the Worker calls the same public appointment search that the
-e.sveikata website uses, opens the calendar and the first two days of slots only where they can still matter,
-and sends each watch one digest with the earliest new slots.
+e.sveikata website uses for the whole date window. It keeps a per-day cache of the slots it has seen: when the
+summary matches the cache, the check is a single request; when it does not, one calendar call and range summaries
+narrow the change down to the day that changed, and only that day is fetched. Each watch then gets one digest with
+the slots that concern it.
 
-It stays polite to e.sveikata by design: a run makes at most 40 outgoing requests (Telegram messages
-included) and at most 4 at a time; a summary that has not changed since the last check skips its calendar and
-slot calls for up to an hour; a search that gets HTTP 429 or 503 backs off for 30 minutes; and every request
+It stays polite to e.sveikata by design: a run makes at most 40 outgoing requests (Telegram messages and admin
+alerts included) and at most 4 at a time; an unchanged search costs one request; a search that gets HTTP 429 or 503 backs off for 30 minutes; and every request
 identifies the bot with a `User-Agent` that names the site and a contact email. Details are in
 [docs/architecture.md](docs/architecture.md).
 

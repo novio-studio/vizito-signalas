@@ -51,7 +51,7 @@ atsiranda tinkamas laisvas laikas.
 1. **Atidarykite botą** – paspauskite [t.me/VizitoSignalasBot](https://t.me/VizitoSignalasBot) ir Telegram
    programėlėje spauskite **Pradėti** (Start).
 2. **Paspauskite „➕ Naujas stebėjimas“** ir atsakykite į kelis klausimus: kam ieškote vizito (suaugusiam ar
-   vaikui), pas kokį gydytoją, kuriame mieste ar rajone, kurioje gydymo įstaigoje ir iki kada jums tinka.
+   vaikui), pas kokį gydytoją, kuriame mieste ar rajone, kurioje gydymo įstaigoje, iki kada ir nuo kada jums tinka.
 3. **Laukite žinutės.** Kai atsiras laisvas laikas, gausite žinutę su mygtuku **„Registruotis“**. Jį
    paspaudę pateksite į e.sveikata, kur prisijungsite ir užsiregistruosite.
 
@@ -59,10 +59,12 @@ atsiranda tinkamas laisvas laikas.
 
 - Ieško laisvų laikų pas pasirinktos specialybės gydytoją arba pas konkretų gydytoją.
 - Leidžia pasirinkti vieną gydymo įstaigą arba bet kurią įstaigą jūsų mieste ar rajone.
-- Kas 15 minučių patikrina, ar neatsirado laisvų laikų.
+- Leidžia pasirinkti laikotarpį: iki kada ir nuo kada (pvz., „Po savaitės“) jums tinka vizitas.
+- Kas 15 minučių patikrina visą jūsų laikotarpį, ar neatsirado laisvų laikų.
 - Atsiunčia vieną žinutę su anksčiausiais laikais. Vėliau rašo tik tada, kai atsiranda dar ankstesnis laikas,
   todėl žinučių nebus per daug. Jei laikas netinka, paspauskite „Netinka – ieškoti toliau“ – tada botas praneš
-  apie visus naujus laikus, ne tik ankstesnius.
+  apie kiekvieną naujai atsiradusį laiką jūsų laikotarpyje, ne tik apie ankstesnius. Apie jau esančius laikus
+  nebepraneš.
 - Pažymi, jei vizitui reikia siuntimo arba jei vizitas mokamas.
 - Kai baigiasi jūsų pasirinktas terminas, praneša ir pasiūlo stebėti dar mėnesį.
 - Vienu metu galite turėti iki 3 stebėjimų. Juos galite pristabdyti, vėl įjungti arba ištrinti
@@ -115,7 +117,8 @@ Telegram – nemokama žinučių programėlė, panaši į Messenger ar WhatsApp.
 Jei sunku – paprašykite artimųjų pagalbos, užtruks tik kelias minutes.
 
 **Kaip dažnai botas tikrina?**
-Kas 15 minučių. Jei laisvas laikas atsiranda ir greitai dingsta, botas jo gali nespėti pamatyti.
+Kas 15 minučių, visą jūsų pasirinktą laikotarpį. Jei laisvas laikas atsiranda ir greitai dingsta, botas jo
+gali nespėti pamatyti.
 
 **Ar galiu ieškoti vizito vaikui?**
 Taip. Pirmame žingsnyje pasirinkite „🧒 Vaikui“.

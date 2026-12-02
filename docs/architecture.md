@@ -15,6 +15,7 @@ All times in the database are epoch milliseconds (UTC); calendar dates are `YYYY
 - [Modules](#modules)
 - [Data model](#data-model)
 - [The check run, step by step](#the-check-run-step-by-step)
+- [Full-window coverage](#full-window-coverage)
 - [Scheduling and capacity](#scheduling-and-capacity)
 - [Failure handling and alerts](#failure-handling-and-alerts)
 - [Security](#security)
@@ -33,7 +34,8 @@ All times in the database are epoch milliseconds (UTC); calendar dates are `YYYY
 | [`src/bot/limits.ts`](../src/bot/limits.ts)            | Per-chat rate limit and double-tap detection, stored in D1 so every isolate sees the same counters.                       |
 | [`src/bot/texts.ts`](../src/bot/texts.ts)              | All user-facing Lithuanian copy and the watch card / expiry notice builders.                                              |
 | [`src/bot/api.ts`](../src/bot/api.ts)                  | Thin Telegram Bot API wrapper for interactive replies.                                                                    |
-| [`src/check/run.ts`](../src/check/run.ts)              | The check run: grouping, scheduling, budget, searching, digests, failures, alerts.                                        |
+| [`src/check/run.ts`](../src/check/run.ts)              | The check run: grouping, scheduling, budget, digests, the leftover-budget refresh, failures, alerts.                      |
+| [`src/check/coverage.ts`](../src/check/coverage.ts)    | Full-window search of one query group: summary, calendar diff, halving, first look, refresh; the per-group cache.         |
 | [`src/check/criteria.ts`](../src/check/criteria.ts)    | `WatchCriteria`, the summary query and its `query_key` hash, service filters.                                             |
 | [`src/check/digest.ts`](../src/check/digest.ts)        | Digest text and buttons, Lithuanian dates, short institution names.                                                       |
 | [`src/check/notifier.ts`](../src/check/notifier.ts)    | Sends scheduled messages; removes gone chats; handles Telegram flood waits.                                               |
@@ -45,7 +47,7 @@ All times in the database are epoch milliseconds (UTC); calendar dates are `YYYY
 | [`src/ipr/specialists.ts`](../src/ipr/specialists.ts)  | Doctors of one institution, cached 24 h, searched by name.                                                                |
 | [`src/ipr/refresh.ts`](../src/ipr/refresh.ts)          | Refreshes the institutions table at most once per 24 h, only after a light run.                                           |
 | [`src/ipr/probe.ts`](../src/ipr/probe.ts)              | One fixed summary query, used by `npm run probe` and the dev `/probe` route.                                              |
-| [`src/dev/`](../src/dev/)                              | `DEV_MODE` helpers: fictional seed watches, ageing a watch, simulated outage.                                             |
+| [`src/dev/`](../src/dev/)                              | `DEV_MODE` helpers: fictional seed watches, ageing a watch, simulated outage, a cached slot made to "appear" again.       |
 | [`scripts/`](../scripts/)                              | `setup-prod.mjs` (production secrets and webhook), `probe.ts`, `git-bot.mjs` (maintainers' push helper).                  |
 | [`migrations/`](../migrations/)                        | D1 schema, applied in order.                                                                                              |
 
@@ -72,6 +74,7 @@ erDiagram
         TEXT criteria_json
         TEXT query_key
         TEXT until_date
+        TEXT start_date
         TEXT status
         INTEGER created_at
         INTEGER last_checked_at
@@ -79,6 +82,7 @@ erDiagram
         TEXT last_error
         TEXT frontier_at
         TEXT notify_mode
+        INTEGER any_since
         INTEGER expired_at
         INTEGER expiry_notice_sent
     }
@@ -109,7 +113,8 @@ erDiagram
 ```mermaid
 erDiagram
     search_runs ||--o{ watches : query_key
-    search_runs ||--o{ summary_groups : query_key
+    search_runs ||--o{ search_entries : query_key
+    search_entries ||--o{ search_dates : entry_key
 
     search_runs {
         TEXT query_key PK
@@ -120,14 +125,28 @@ erDiagram
         INTEGER consecutive_failures
         INTEGER alert_sent
         INTEGER backoff_until
+        INTEGER window_left
+        INTEGER window_right
     }
-    summary_groups {
+    search_entries {
         TEXT query_key PK
-        TEXT organization_id PK
-        TEXT healthcare_service_id PK
+        TEXT entry_key PK
+        TEXT entry_json
         INTEGER earliest_time
-        INTEGER period_times_count
-        INTEGER details_at
+        INTEGER slot_count
+        TEXT dates_json
+        INTEGER dates_at
+        INTEGER window_left
+        INTEGER window_right
+        INTEGER uncached
+    }
+    search_dates {
+        TEXT query_key PK
+        TEXT entry_key PK
+        INTEGER day PK
+        TEXT slots_json
+        INTEGER slot_count
+        INTEGER fetched_at
     }
     watches {
         INTEGER id PK
@@ -142,10 +161,11 @@ rows explicitly.
 | Table            | What it holds                                                                                                                                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `users`          | One row per Telegram private chat that has written to the bot.                                                                                                                                                                 |
-| `watches`        | What a person looks for (`criteria_json`: municipality, optional institution, profession or doctor id, services, children flag, display labels), until date, status, last check result, `frontier_at` and `notify_mode`.                  |
+| `watches`        | What a person looks for (`criteria_json`: municipality, optional institution, profession or doctor id, services, children flag, display labels), start and until dates, status, last check result, `frontier_at`, `notify_mode` and `any_since`. |
 | `notified`       | Slot ids already sent for a watch, so nothing is sent twice.                                                                                                                                                                   |
-| `search_runs`    | One row per distinct summary query (`query_key`), shared by every watch that asks the same question: last run, failures, backoff, alert state.                                                                                |
-| `summary_groups` | What the last run saw per institution × service of a query, and when its calendar and slots were last fetched — the basis for skipping unchanged groups.                                                                      |
+| `search_runs`    | One row per distinct summary query (`query_key`), shared by every watch that asks the same question: last run, failures, backoff, alert state, the window of the last summary.                                              |
+| `search_entries` | Per summary entry of a query (institution × service × visit method × payment × referral × doctor): latest summary entry, earliest time, slot count, the calendar's days (with "published since" marks), and how many slots sit on days not cached. |
+| `search_dates`   | Per entry and day: the slots as last fetched (id, time, doctor, codes, and when each was first seen as new) and the fetch time.                                                                                               |
 | `wizard_state`   | One in-progress "new watch" wizard per chat; ignored after 1 hour.                                                                                                                                                             |
 | `chat_limits`    | Per-chat update counter (60 s window) and the last button press, for double-tap detection.                                                                                                                                    |
 | `removed_users`  | Only the time and reason a chat was removed because Telegram reported it gone; no chat id. Kept 30 days, for `/stats`.                                                                                                       |
@@ -160,7 +180,7 @@ rows explicitly.
 `query_key` is a SHA-256 hash (first 16 bytes, hex) of the canonical summary query: municipality, payment type,
 referral type and, when set, institution, profession and doctor. Labels and service filters are *not* part of
 it, so two people looking for a cardiologist in the same city share one search per run, and their own service
-and date filters are applied afterwards.
+filters and dates (start and until) are applied afterwards.
 
 ## The check run, step by step
 
@@ -179,25 +199,81 @@ and date filters are applied afterwards.
    - skip it if it is not due yet (last run less than 15 minutes ago, with 2 minutes of slack for cron jitter);
      a group with a brand-new watch is due at once;
    - defer it if it is backing off, if Telegram asked the run to stop sending, or if fewer than 4 requests
-     remain in the budget;
-   - **summary**: one paginated call to `searches/appointments/times`, then keep only the institution ×
-     service groups some watch can use (institution, children's services, service filter, until date);
-   - **calendar and slots**, earliest group first, for at most 6 groups: one `appointments/dates/public` call
-     for a window of up to 31 days, then `appointments/public` for the first 2 days that have slots. A group
-     is *skipped* when its earliest time and slot count are the same as last run, its details were fetched
-     less than an hour ago, and every watch already saw that fetch. The loop also stops early when no later
-     group can beat what is already found or every watch's frontier, and it always keeps one request per watch
-     for its digest;
-   - **digest**: for each watch, matching slots that were never sent and are earlier than its `frontier_at`
-     are sorted by time and the first 5 sent as one message. Only after Telegram confirms delivery are the slot
-     ids written to `notified` and the frontier moved to the latest slot shown. Every digest ends with a
-     **Netinka – ieškoti toliau** button (`m:<watch id>`); pressing it sets the watch's `notify_mode` from
-     `earlier` to `any`, after which the frontier no longer filters slots (nor stops the group loop early) and
-     every never-sent slot within the until date is eligible. Requests and limits are the same in both modes.
-6. **Finish.** Summary-group rows of queries with no active watch are dropped, the outage and stale-check
+     remain besides the 2 kept for admin alerts;
+   - **search** the group's whole window (see [Full-window coverage](#full-window-coverage)): usually one
+     summary call, more only where something changed;
+   - **digest**: for each watch, the matching slots in its window that were never sent are sorted by time and the
+     first 5 sent as one message. Which slots match depends on `notify_mode`:
+     - `earlier` (default): before the first digest any slot in the window; afterwards only slots earlier than
+       `frontier_at`;
+     - `any`: set by the **Netinka – ieškoti toliau** button (`m:<watch id>`) under every digest, which also
+       stores `any_since`. From then on only slots that newly appeared after that moment, anywhere in the window;
+       slots that already existed are never sent.
+
+     Only after Telegram confirms delivery are the slot ids written to `notified` and the frontier moved to the
+     latest slot shown. No slot is ever sent twice to the same watch.
+6. **Leftover budget.** What the due groups did not use (minus the alert reserve) refreshes cached days:
+   groups with an `any` watch first, then oldest check first, at most 4 days per group, days never fetched first
+   and then days fetched more than an hour ago, nearest first. A watch that got no digest in this run can get one
+   from what this finds.
+7. **Finish.** Cache rows of queries with no active watch are dropped, the outage and stale-check
    alerts are evaluated, the lock is released, and a `check_run` line is logged and stored in `runs`.
-7. **Institutions refresh.** After the run, if it was not skipped, deferred nothing and used at most half the
+8. **Institutions refresh.** After the run, if it was not skipped, deferred nothing and used at most half the
    budget, the institutions table is refreshed — at most once per 24 hours.
+
+## Full-window coverage
+
+[`src/check/coverage.ts`](../src/check/coverage.ts) checks one query group, i.e. all watches sharing a
+`query_key`.
+
+**Window.** Each watch looks from its start date (or now) to the end of its until date (or 365 days ahead when it
+has none). The group's window runs from the earliest start of its watches, never before now, to the latest end.
+Every call below uses that window, so counts always refer to the same slots.
+
+**Check.** One summary call over the window (`leftBound`, `rightBound`) returns, per entry (institution ×
+service × visit method × payment × referral × doctor), the earliest time and the slot count. The cache predicts
+both: the slots of the cached days still in the window plus the entry's `uncached` count. If both match, the
+entry is done — this is the common case, and the whole check costs **1 request**. Otherwise:
+
+1. One `appointments/dates/public` call for the whole window gives the days with slots. Days that were not in
+   the previous calendar but lie inside the window it covered are *newly published*; days that are gone lose
+   their cache rows.
+2. Newly published days are fetched (`appointments/public`), and so is the day of a new, earlier earliest time.
+3. If the count is still not explained, the changed day is located by **halving**: for each run of consecutive
+   cached days, a summary filtered by service and range (`healthcareServiceId`, `leftBound`, `rightBound`) is
+   compared with the cached counts; a range that differs is split in two (one call for the left half, the
+   right half follows by subtraction) until single days remain, which are fetched. Per-day summary counts and
+   `appointments/public` were checked against the live portal and agree.
+
+A per-group cap of 16 e.sveikata requests per check bounds the work; an entry that could not be finished is
+marked unknown and redone on the next check.
+
+**What is cached.** Only what a watch can still be told about: for an `earlier` watch, slots before its
+frontier; for an `any` watch, its whole window. Days outside that range are dropped and fetched again, as a new
+baseline, if they ever matter. An entry nobody can use keeps only its totals.
+
+**New or not (baseline rule).** Every cached slot carries `n`, the time it was first seen as new, or 0.
+
+- The first time a day is fetched (filling the cache, refreshing, a new watch), its slots are **not** new
+  (`n = 0`) — unless the day was newly published, or the slots are earlier than the entry's previous earliest
+  time (they cannot have been there before).
+- When a cached day is fetched again, slots that were not in its previous fetch are new.
+
+An `earlier` watch is sent any matching slot earlier than its frontier, new or not. An `any` watch is sent only
+slots with `n` at or after its `any_since`.
+
+**First look.** A new or extended `earlier` watch needs freshly fetched slots for its first digest: the first 2
+days of its window are fetched for up to 6 entries, earliest entry first, stopping once 5 slots are known that are
+earlier than anything later entries have. Cached days the summary just confirmed are used without fetching.
+
+**Requests per group per check** (e.sveikata only; each digest adds one Telegram call):
+
+| Case                                                     | Requests                                         |
+| -------------------------------------------------------- | ------------------------------------------------ |
+| Nothing changed (typical)                                | 1                                                |
+| A new day published, or a new earlier earliest time      | 3 (summary, calendar, the day)                   |
+| A slot appears or is booked on one of *k* cached days    | about 3 + log₂ *k* (e.g. 5 for 4 days, 8 for 30) |
+| Worst case                                               | 16 (the per-group cap)                           |
 
 ## Scheduling and capacity
 
@@ -205,29 +281,36 @@ and date filters are applied afterwards.
 | ----------------------- | ---------- | -------------------------------------------------------------------------- |
 | Cron                    | 5 min      | How often a check run starts.                                              |
 | `CHECK_INTERVAL_MIN`    | 15 min     | A query group is due this long after its last check (the user promise).    |
-| `SUBREQUEST_BUDGET`     | 40         | Outgoing requests per run, e.sveikata and Telegram together.               |
+| `SUBREQUEST_BUDGET`     | 40         | Outgoing requests per run: e.sveikata, Telegram and admin alerts together. |
+| `ALERT_RESERVE`         | 2          | Requests the group checks leave for the end-of-run admin alerts.           |
 | `MAX_PARALLEL_REQUESTS` | 4          | Requests in flight at once.                                                |
-| `GROUP_START_COST`      | 4          | Requests that must remain before a new group is started.                  |
-| `MAX_CALENDAR_GROUPS`   | 6          | Institution × service groups whose calendars one search may open.          |
-| `DAYS_WITH_SLOTS`       | 2          | Days of slots fetched per group.                                           |
+| `GROUP_START_COST`      | 4          | Requests that must remain (besides the reserve) before a group is started. |
+| `MAX_GROUP_REQUESTS`    | 16         | e.sveikata requests one group check may make.                              |
+| `OPEN_END_DAYS`         | 365        | How far ahead a watch without an until date looks.                         |
+| `MAX_CALENDAR_GROUPS`   | 6          | Entries a new watch's first look may open.                                 |
+| `DAYS_WITH_SLOTS`       | 2          | Days per entry a first look fetches.                                       |
+| `ROTATION_PER_GROUP`    | 4          | Days per group the leftover budget refreshes per run.                      |
+| `ROTATION_MIN_AGE_MS`   | 1 h        | A cached day is refreshed from the leftover budget once it is this old.    |
 | `MAX_SLOTS_PER_DIGEST`  | 5          | Slots per message; one message per watch per run.                          |
-| `DETAILS_MAX_AGE_MS`    | 1 h        | How long an unchanged group may skip its calendar and slot calls.          |
 | `MAX_ACTIVE_WATCHES`    | 3          | Active watches per person (admins are not limited).                        |
 
 Because the budget is fixed, the cost of a run never grows with the number of users: more groups simply wait
 longer for their turn, oldest first. [`test/capacity.test.ts`](../test/capacity.test.ts) simulates this
 against a fake portal for 6 hours of runs (measured after a 2-hour warm-up): 60 % of the queries watch one
-institution, 40 % a whole municipality, and each fetch changes one group with 30 % probability. Run it with
-`npm run capacity`. Current results:
+institution, 40 % a whole municipality, every entry has real slots over the next 60 days, each summary fetch
+changes one entry with 30 % probability (a booking, a new slot on an existing day, or a new day), and half of the
+watches switch to `any` after their first digest. Run it with `npm run capacity`. Current results:
 
-| Distinct query groups | Runs to check every group once | Worst check age | Avg requests / run | Max requests / run |
-| --------------------: | -----------------------------: | --------------: | -----------------: | -----------------: |
-|                    28 |                              5 |          15 min |               17.2 |                 33 |
-|                    57 |                             11 |          20 min |               33.9 |                 40 |
-|                   200 |                             37 |         185 min |               38.5 |                 40 |
-|                   500 |                           > 72 |         355 min |               38.5 |                 40 |
+| Distinct query groups | Runs to check every group once | Worst check age | Avg requests / run | Max requests / run | e.sveikata requests / check |
+| --------------------: | -----------------------------: | --------------: | -----------------: | -----------------: | --------------------------: |
+|                    22 |                              5 |          15 min |                 37 |                 37 |                         2.0 |
+|                    50 |                             10 |          20 min |                 37 |                 37 |                         1.7 |
+|                    57 |                             12 |          20 min |                 37 |                 37 |                         1.6 |
+|                   200 |                             40 |         195 min |               37.2 |                 38 |                         2.3 |
+|                   500 |                           > 72 |         355 min |               37.5 |                 38 |                         6.6 |
 
-So about **28 distinct query groups** stay within the 15-minute promise, and about 57 within 20 minutes. Since
+Runs use nearly the whole budget because the leftover goes to refreshing cached days; the regular checks always
+go first. So about **22 distinct query groups** stay within the 15-minute promise, and about 57 within 20 minutes. Since
 watches with the same question share a group, the number of people served is higher than the number of
 groups. `/queue` shows the current order, and the admin is alerted when the oldest check is more than
 30 minutes old.
@@ -246,8 +329,8 @@ expected shape. Failures are classified as `network`, `timeout`, `http_status` o
   answering" alert, and one recovery message when a search succeeds again. The state is kept in `settings`, so
   restarts never repeat a message.
 - When the oldest active group's last check is more than **30 minutes** old, the admin gets one "checks are
-  falling behind" alert, and one when they catch up. These alerts have two reserved requests of their own, so a
-  run that used its whole budget can still send them.
+  falling behind" alert, and one when they catch up. The group checks leave 2 requests of the 40 unused, so these
+  alerts can always be sent and a run never exceeds 40 requests in total.
 - A run that runs out of budget mid-group leaves that group untouched, so it goes first next time.
 
 **Telegram** calls have a 12 s timeout.
