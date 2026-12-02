@@ -1,21 +1,36 @@
 ---
 import { authorUrl, contactEmail, noviUrl, repoPublic, repoUrl } from "../config";
 
+// Padding keeps every footer link at least 44px tall.
 const linkClass =
-  "rounded underline-offset-4 transition-colors hover:text-heading hover:underline";
+  "inline-flex min-h-11 items-center rounded underline-offset-4 hover:underline";
 ---
 
-<footer class="border-t border-line-soft bg-page text-[0.875rem] leading-[1.6] text-body">
-  <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-    <div class="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-      <div class="flex items-center gap-2.5 font-bold text-heading">
-        <img src="/logo.svg" alt="" width="32" height="32" class="size-8" loading="lazy" />
-        <span class="text-base">Vizito signalas</span>
-      </div>
+<footer class="border-t border-line-soft text-[0.875rem] leading-[1.6] text-muted">
+  <div class="mx-auto max-w-[1240px] px-5 py-6 sm:px-8">
+    <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <p>
+        Sukūrė {
+          authorUrl ? (
+            <a href={authorUrl} rel="noopener" class={linkClass}>
+              Simonas Jankūnas
+            </a>
+          ) : (
+            "Simonas Jankūnas"
+          )
+        } · {
+          noviUrl ? (
+            <a href={noviUrl} rel="noopener" class={linkClass}>
+              Novio
+            </a>
+          ) : (
+            "Novio"
+          )
+        }
+      </p>
 
       <nav aria-label="Poraštės nuorodos">
-        <ul class="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <li><a href="/privatumas" class={linkClass}>Privatumas</a></li>
+        <ul class="flex flex-wrap items-center gap-x-6">
           {
             repoPublic && (
               <li>
@@ -25,6 +40,7 @@ const linkClass =
               </li>
             )
           }
+          <li><a href="/privatumas/" class={linkClass}>Privatumas</a></li>
           {
             contactEmail && (
               <li>
@@ -38,28 +54,9 @@ const linkClass =
       </nav>
     </div>
 
-    <p class="mt-6 max-w-3xl">
+    <p class="mt-3 max-w-3xl">
       Nepriklausomas projektas, nesusijęs su e.sveikata, Registrų centru ar Sveikatos apsaugos
       ministerija. Pranešimas negarantuoja vizito.
-    </p>
-    <p class="mt-3">
-      © 2026 · Sukūrė {
-        authorUrl ? (
-          <a href={authorUrl} rel="noopener" class={`${linkClass} underline`}>
-            Simonas Jankūnas
-          </a>
-        ) : (
-          "Simonas Jankūnas"
-        )
-      } · {
-        noviUrl ? (
-          <a href={noviUrl} rel="noopener" class={`${linkClass} underline`}>
-            Novio
-          </a>
-        ) : (
-          "Novio"
-        )
-      }
     </p>
   </div>
 </footer>

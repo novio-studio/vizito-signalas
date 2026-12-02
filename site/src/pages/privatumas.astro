@@ -9,13 +9,13 @@ import Footer from "../components/Footer.astro";
   description="Kokius duomenis saugo Vizito signalas, kodėl, kiek laiko ir kaip juos ištrinti."
 >
   <Header />
-  <main class="mx-auto max-w-[42rem] px-4 py-16 sm:px-6 lg:py-24">
+  <main class="mx-auto max-w-[720px] px-5 py-16 sm:px-8 lg:py-24">
     <article class="policy">
-      <h1 class="text-[2rem] leading-[1.2] font-bold tracking-tight text-heading sm:text-[2.5rem]">
+      <h1 class="text-[clamp(2rem,3.6vw,3rem)] leading-[1.1] font-extrabold tracking-[-0.03em] text-heading">
         Privatumo politika
       </h1>
 
-      <p class="text-body">Atnaujinta 2026 m. gruodžio 2 d.</p>
+      <p class="text-muted">Atnaujinta 2026 m. gruodžio 2 d.</p>
 
       <p>
         „Vizito signalas“ – nemokamas, nepriklausomas atvirojo kodo projektas: Telegram botas
@@ -140,15 +140,21 @@ import Footer from "../components/Footer.astro";
 </Base>
 
 <style>
+  .policy {
+    font-size: 1.125rem;
+    line-height: 1.7;
+    color: var(--color-body);
+  }
+
   .policy :where(p, ul) {
     margin-top: 1.25rem;
   }
 
   .policy h2 {
-    margin-top: 2.75rem;
+    margin-top: 3rem;
     font-size: 1.5rem;
     line-height: 1.3;
-    font-weight: 700;
+    font-weight: 800;
     letter-spacing: -0.015em;
     color: var(--color-heading);
   }
@@ -159,15 +165,20 @@ import Footer from "../components/Footer.astro";
   }
 
   .policy li + li {
-    margin-top: 0.5rem;
+    margin-top: 0.625rem;
+  }
+
+  .policy li {
+    padding-left: 0.25rem;
   }
 
   .policy li::marker {
-    color: var(--color-link);
+    color: var(--color-accent);
   }
 
   .policy strong {
     font-weight: 700;
+    color: var(--color-heading);
   }
 
   .policy a {
@@ -180,6 +191,6 @@ import Footer from "../components/Footer.astro";
   }
 
   .policy a:hover {
-    color: var(--color-heading);
+    color: var(--color-link-hover);
   }
 </style>

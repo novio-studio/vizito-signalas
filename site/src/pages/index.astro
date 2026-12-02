@@ -6,11 +6,8 @@ import HowItWorks from "../components/HowItWorks.astro";
 import Options from "../components/Options.astro";
 import Privacy from "../components/Privacy.astro";
 import Faq from "../components/Faq.astro";
-import OpenSource from "../components/OpenSource.astro";
 import Support from "../components/Support.astro";
-import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
-import { hasSupport, repoPublic } from "../config";
 ---
 
 <Base>
@@ -21,9 +18,7 @@ import { hasSupport, repoPublic } from "../config";
     <Options />
     <Privacy />
     <Faq />
-    {repoPublic && <OpenSource />}
-    {hasSupport && <Support />}
-    <FinalCta />
+    <Support />
   </main>
   <Footer />
 </Base>

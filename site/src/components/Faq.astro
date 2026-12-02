@@ -24,23 +24,26 @@ const items = [
 ];
 ---
 
-<section id="duk" aria-labelledby="duk-title" class="bg-surface">
-  <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
-    <h2
-      id="duk-title"
-      class="text-center text-[2rem] leading-[1.2] font-bold tracking-tight text-heading sm:text-[2.5rem]"
-    >
-      Dažni klausimai
-    </h2>
+<section
+  id="duk"
+  aria-labelledby="duk-title"
+  class="mx-auto max-w-[880px] px-5 pb-20 sm:px-8 lg:pb-28"
+>
+  <h2
+    id="duk-title"
+    class="text-[clamp(2rem,3.6vw,3.25rem)] leading-[1.05] font-extrabold tracking-[-0.03em] text-heading"
+  >
+    Dažni klausimai
+  </h2>
 
-    <div class="mx-auto mt-10 max-w-3xl space-y-3 lg:mt-14">
-      {
-        items.map((item) => (
-          <details class="group rounded-card bg-surface-2 shadow-sm shadow-black/5">
-            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-card px-5 py-4 font-bold text-heading sm:px-6 [&::-webkit-details-marker]:hidden">
-              <span>{item.q}</span>
-              <svg
-                class="size-6 shrink-0 text-link transition-transform group-open:rotate-180 motion-reduce:transition-none"
+  <div class="mt-8 border-t border-line">
+    {
+      items.map((item) => (
+        <details class="group border-b border-line">
+          <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 rounded py-5 text-[1.125rem] leading-[1.4] font-bold text-heading [&::-webkit-details-marker]:hidden">
+            <span>{item.q}</span>
+            <svg
+              class="size-6 shrink-0 text-link transition-transform group-open:rotate-180 motion-reduce:transition-none"
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 24 24"
                 fill="none"
@@ -53,11 +56,10 @@ const items = [
               >
                 <path d="M6 9l6 6l6 -6" />
               </svg>
-            </summary>
-            <p class="px-5 pb-5 text-body sm:px-6">{item.a}</p>
-          </details>
-        ))
-      }
-    </div>
+          </summary>
+          <p class="pb-6 leading-[1.6] text-body">{item.a}</p>
+        </details>
+      ))
+    }
   </div>
 </section>

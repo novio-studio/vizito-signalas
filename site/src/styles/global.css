@@ -90,4 +90,9 @@
   .btn-accent {
     @apply inline-flex min-h-11 items-center justify-center rounded-[10px] bg-accent font-extrabold text-on-accent no-underline transition-[filter] hover:text-on-accent hover:brightness-110 motion-reduce:transition-none;
   }
+
+  /* Secondary button: white text, thin teal outline. */
+  .btn-outline {
+    @apply inline-flex min-h-11 items-center justify-center rounded-xl border border-[#4c8ba1] px-[22px] py-3.5 font-bold text-white no-underline transition-colors hover:border-link hover:bg-white/5 hover:text-white motion-reduce:transition-none;
+  }
 }
