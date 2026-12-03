@@ -130,45 +130,93 @@ export interface DigestOptions {
   oneService?: boolean;
 }
 
-/** Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time. */
-export function digestMessage(slots: DigestSlot[], label: string, options: DigestOptions = {}): { text: string; buttons: InlineButton[] } {
+/** One slot of a digest, ready to render: plain text (not escaped). */
+export interface DigestModelSlot {
+  /** "09:30" (Europe/Vilnius). */
+  time: string;
+  doctor: string | null;
+  /** "{institution} · {service} · reikia siuntimo · mokamas"; parts that do not apply are left out, may be "". */
+  detail: string;
+  url: string;
+  /** "Registruotis 09:30", with the date when the digest spans several days and the surname on a collision. */
+  buttonLabel: string;
+}
+
+/** One day of a digest; days come in slot order. */
+export interface DigestModelDay {
+  /** "2027 m. sausio 22 d., penktadienis". */
+  dayLabel: string;
+  slots: DigestModelSlot[];
+}
+
+/** Channel-independent content of a digest: renderers only format it. */
+export interface DigestModel {
+  /** The watch title shown under the bell line; may be "". */
+  header: string;
+  days: DigestModelDay[];
+}
+
+/** The digest content for `slots` (sorted by time). */
+export function digestModel(slots: DigestSlot[], label: string, options: DigestOptions = {}): DigestModel {
   const { anyInstitution } = options;
   const orgs = [...new Set(slots.map((s) => s.organization).filter((o): o is string => !!o).map(shortOrganization))];
   const header =
     options.header ??
     (anyInstitution ? [label.trim(), anyInstitution.place?.trim() ?? ""].filter((s) => s !== "").join(" · ") : watchTitle(label, orgs.join(", ")));
 
-  const lines: string[] = [];
-  let currentDay = "";
-  for (const s of slots) {
-    const day = vilniusDate(s.date);
-    if (day !== currentDay) {
-      if (currentDay) lines.push("");
-      lines.push(`🗓️ ${escapeHtml(lithuanianDay(s.date))}`);
-      currentDay = day;
-    } else {
-      lines.push("");
-    }
-    const time = `<b>${vilniusTime(s.date)}</b>`;
-    lines.push(s.doctor ? `${time} – ${escapeHtml(s.doctor)}` : time);
-    const parts = [anyInstitution && s.organization ? shortOrganization(s.organization) : "", options.oneService ? "" : s.service];
-    if (s.referralRequired) parts.push("reikia siuntimo");
-    if (s.paid) parts.push("mokamas");
-    const detail = parts.filter((p) => p !== "").join(" · ");
-    if (detail) lines.push(`<i>${escapeHtml(detail)}</i>`);
-  }
-  const body = lines.join("\n");
-
-  const text = ["🔔 Atsirado laisvų laikų", escapeHtml(header)].filter((s) => s !== "").join("\n") + "\n\n" + body + "\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).";
-
   // Several dates: every button names its date. The surname is added only when date + time still collide.
   const manyDays = new Set(slots.map((s) => vilniusDate(s.date))).size > 1;
   const when = (s: DigestSlot) => (manyDays ? `${shortDay(s.date)} ${vilniusTime(s.date)}` : vilniusTime(s.date));
   const whenCount = new Map<string, number>();
   for (const s of slots) whenCount.set(when(s), (whenCount.get(when(s)) ?? 0) + 1);
-  const buttons = slots.map((s) => {
+
+  const days: DigestModelDay[] = [];
+  let currentDay = "";
+  for (const s of slots) {
+    const day = vilniusDate(s.date);
+    if (day !== currentDay) {
+      days.push({ dayLabel: lithuanianDay(s.date), slots: [] });
+      currentDay = day;
+    }
+    const parts = [anyInstitution && s.organization ? shortOrganization(s.organization) : "", options.oneService ? "" : s.service];
+    if (s.referralRequired) parts.push("reikia siuntimo");
+    if (s.paid) parts.push("mokamas");
     const extra = (whenCount.get(when(s)) ?? 0) > 1 && s.doctor ? " " + surname(s.doctor) : "";
-    return { text: `Registruotis ${when(s)}${extra}`, url: s.url };
-  });
+    days[days.length - 1]!.slots.push({
+      time: vilniusTime(s.date),
+      doctor: s.doctor,
+      detail: parts.filter((p) => p !== "").join(" · "),
+      url: s.url,
+      buttonLabel: `Registruotis ${when(s)}${extra}`,
+    });
+  }
+  return { header, days };
+}
+
+/** Telegram renderer: HTML text (parse_mode HTML) + one button per slot. */
+export function telegramDigest(model: DigestModel): { text: string; buttons: InlineButton[] } {
+  const lines: string[] = [];
+  for (const [i, day] of model.days.entries()) {
+    if (i > 0) lines.push("");
+    lines.push(`🗓️ ${escapeHtml(day.dayLabel)}`);
+    for (const [j, s] of day.slots.entries()) {
+      if (j > 0) lines.push("");
+      const time = `<b>${s.time}</b>`;
+      lines.push(s.doctor ? `${time} – ${escapeHtml(s.doctor)}` : time);
+      if (s.detail) lines.push(`<i>${escapeHtml(s.detail)}</i>`);
+    }
+  }
+  const body = lines.join("\n");
+  const text =
+    ["🔔 Atsirado laisvų laikų", escapeHtml(model.header)].filter((s) => s !== "").join("\n") +
+    "\n\n" +
+    body +
+    "\n\nRegistracija vyksta e.sveikata.lt (reikės prisijungti).";
+  const buttons = model.days.flatMap((day) => day.slots.map((s) => ({ text: s.buttonLabel, url: s.url })));
   return { text, buttons };
+}
+
+/** Digest HTML text (Telegram parse_mode HTML) + one button per slot. `slots` must be sorted by time. */
+export function digestMessage(slots: DigestSlot[], label: string, options: DigestOptions = {}): { text: string; buttons: InlineButton[] } {
+  return telegramDigest(digestModel(slots, label, options));
 }
