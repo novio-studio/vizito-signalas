@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.1.0](https://github.com/novio-studio/vizito-signalas/compare/v1.0.0...v1.1.0) (2026-12-03)
+
+
+### Features
+
+* add "Netinka – ieškoti toliau" button to switch a watch to any new slot ([703b29b](https://github.com/novio-studio/vizito-signalas/commit/703b29b8b0ca070b36a7f5211611aec9aa1484cb))
+* **bot:** "Užsiregistravau" button pauses the watch and counts it ([42912e8](https://github.com/novio-studio/vizito-signalas/commit/42912e8ad091db1da26ecc5da200ee65b08a383b))
+* **bot:** add "Nuo kada" step to the new watch wizard ([108ceba](https://github.com/novio-studio/vizito-signalas/commit/108cebae0f31a26820ab8d8d1e578948311dfaff))
+* **check:** cover each watch's whole date window with a per-day cache ([f4ed9c5](https://github.com/novio-studio/vizito-signalas/commit/f4ed9c54ed3f368477535f0d236823e4a78462c4))
+* **check:** record slot availability history (no personal data) ([20eaec9](https://github.com/novio-studio/vizito-signalas/commit/20eaec929fe2925622c0176031121704f525c978))
+
+
+### Bug Fixes
+
+* **check:** record re-freed slots and catch up missed rollup days ([647a8c1](https://github.com/novio-studio/vizito-signalas/commit/647a8c1a893889a2ccc9a33d835d25fc846189d9))
+
+
+### Documentation
+
+* add GitHub Sponsors to README and FUNDING ([017c2e5](https://github.com/novio-studio/vizito-signalas/commit/017c2e51f069469633f7e12e7f8219b20c0c1876))
+* describe full-window coverage, the start date and the new-slots-only mode ([e0d41ef](https://github.com/novio-studio/vizito-signalas/commit/e0d41ef61454ad92b8d74056c43c5eab332e9ea8))
+
 ## [1.0.0](https://github.com/novio-studio/vizito-signalas/compare/v0.2.0...v1.0.0) (2026-11-30)
 
 
