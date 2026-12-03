@@ -308,8 +308,8 @@ export class GroupCache {
     const o = this.observation;
     if (!o) return [];
     /** [...HistoryKey, first_seen_at, baseline] */
-    const seen: [...HistoryKey, number, number][] = [];
-    const gone: HistoryKey[] = [];
+    let seen: [...HistoryKey, number, number][] = [];
+    let gone: HistoryKey[] = [];
     const keyOf = (entry: string, s: CachedSlot): HistoryKey | null => {
       const [org, service] = entry.split(":");
       const organizationId = Number(org);
@@ -344,20 +344,19 @@ export class GroupCache {
       }
     }
 
-    // One statement each, whatever the number of slots: the slots travel as one JSON parameter.
-    const statements: D1PreparedStatement[] = [];
-    if (seen.length) {
-      statements.push(
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO slot_history (organization_id, profession_code, practitioner_id, service_id, slot_at, first_seen_at, baseline)
-             SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-               json_extract(value, '$[4]'), json_extract(value, '$[5]')
-             FROM json_each(?2)`,
-          )
-          .bind(o.professionCode, JSON.stringify(seen)),
-      );
+    // The same slot time gone under one id and seen under another in one save is still free: neither.
+    const slotKey = (k: HistoryKey) => k.join("|");
+    const seenKeys = new Set(seen.map((s) => slotKey(s.slice(0, 4) as HistoryKey)));
+    const goneKeys = new Set(gone.map(slotKey));
+    const both = new Set([...goneKeys].filter((k) => seenKeys.has(k)));
+    if (both.size) {
+      seen = seen.filter((s) => !both.has(slotKey(s.slice(0, 4) as HistoryKey)));
+      gone = gone.filter((k) => !both.has(slotKey(k)));
     }
+
+    // One statement each, whatever the number of slots: the slots travel as one JSON parameter. Gone first, so a
+    // slot booked earlier and free again now gets a new row (the insert is ignored only while an open row exists).
+    const statements: D1PreparedStatement[] = [];
     if (gone.length) {
       statements.push(
         db
@@ -368,6 +367,18 @@ export class GroupCache {
                FROM json_each(?3))`,
           )
           .bind(o.now, o.professionCode, JSON.stringify(gone)),
+      );
+    }
+    if (seen.length) {
+      statements.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO slot_history (organization_id, profession_code, practitioner_id, service_id, slot_at, first_seen_at, baseline)
+             SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
+               json_extract(value, '$[4]'), json_extract(value, '$[5]')
+             FROM json_each(?2)`,
+          )
+          .bind(o.professionCode, JSON.stringify(seen)),
       );
     }
     return statements;

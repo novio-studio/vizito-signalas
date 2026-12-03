@@ -877,6 +877,51 @@ describe("slot history", () => {
     expect(await daily()).toEqual(expected);
   });
 
+  it("a slot booked and free again gets a second row; gone closes only the open row", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    kardio([
+      { id: 1, date: lt("2026-12-01T09:00") },
+      { id: 2, date: lt("2026-12-01T10:00") },
+    ]);
+    await run();
+    await setNotifyAny(db, USER, id, NOW + MIN);
+    const nine = async () =>
+      (await db.prepare("SELECT first_seen_at, baseline, gone_at FROM slot_history WHERE slot_at = ? ORDER BY first_seen_at").bind(lt("2026-12-01T09:00")).all()).results;
+
+    net.groups[0]!.slots.shift(); // booked
+    await run({ now: NOW + 15 * MIN });
+    net.groups[0]!.slots.unshift({ id: 1, date: lt("2026-12-01T09:00") }); // cancelled: free again
+    await run({ now: NOW + 30 * MIN });
+    expect(await nine()).toEqual([
+      { first_seen_at: NOW, baseline: 1, gone_at: NOW + 15 * MIN },
+      { first_seen_at: NOW + 30 * MIN, baseline: 0, gone_at: null },
+    ]);
+
+    net.groups[0]!.slots.shift(); // booked again: the first row keeps its gone_at
+    await run({ now: NOW + 45 * MIN });
+    expect((await nine()).map((r) => r.gone_at)).toEqual([NOW + 15 * MIN, NOW + 45 * MIN]);
+  });
+
+  it("rollup catches up missed days, at most 30 per run", async () => {
+    await db
+      .prepare("INSERT INTO slot_history (organization_id, profession_code, service_id, slot_at, first_seen_at, baseline, gone_at) VALUES (?1, 221221, '145', ?2, ?3, 0, ?4), (?1, 221221, '145', ?2, ?5, 0, NULL)")
+      .bind(ORG, lt("2026-12-01T09:00"), lt("2026-11-18T10:00"), lt("2026-11-18T11:00"), lt("2026-11-19T10:00"))
+      .run();
+    await db.prepare("INSERT INTO settings (key, value) VALUES ('slot_history_rollup', '2026-11-17')").run();
+
+    expect(await rollupSlotHistory(db, NOW)).toBe("2026-11-19");
+    expect((await db.prepare("SELECT day, new_slots, gone_slots, median_free_minutes FROM slot_history_daily ORDER BY day").all()).results).toEqual([
+      { day: "2026-11-18", new_slots: 1, gone_slots: 1, median_free_minutes: 60 },
+      { day: "2026-11-19", new_slots: 1, gone_slots: 0, median_free_minutes: null },
+    ]);
+    expect(await rollupSlotHistory(db, NOW + 15 * MIN)).toBeNull();
+
+    // 40 days behind: the 30 oldest now, the rest on the next run.
+    await db.prepare("UPDATE settings SET value = '2026-10-10' WHERE key = 'slot_history_rollup'").run();
+    expect(await rollupSlotHistory(db, NOW)).toBe("2026-11-09");
+    expect(await rollupSlotHistory(db, NOW + 15 * MIN)).toBe("2026-11-19");
+  });
+
   it("retention: raw rows ~90 days after first seen, daily rollups ~2 years", async () => {
     for (const daysAgo of [91, 89]) {
       await db

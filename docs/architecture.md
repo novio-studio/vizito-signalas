@@ -175,6 +175,22 @@ rows explicitly.
 | `ref_cache`      | Municipalities, professions and per-institution doctor lists as fetched JSON; refreshed after 24 h.                                                                                                                           |
 | `institutions`   | Compact copy of the public institutions list (id, name, address, municipality).                                                                                                                                               |
 
+### Slot availability history
+
+`slot_history` (migration 0013) gets one row each time a slot is seen free. Rows come from the day rows the check run
+already fetches, with no extra requests and no user, chat or watch ids. A slot that is booked and later free again
+gets a new row; a partial unique index keeps at most one open row (`gone_at IS NULL`) per slot.
+`slot_history_daily` rolls every missed day up to yesterday (Europe/Vilnius) into totals, at most 30 days per run.
+Known limits:
+
+- Watches in `earlier` mode forget entries past their frontier, which is not "gone", so groups watched only that
+  way show few disappearances.
+- Visit method and payment are not in the key: one slot time listed under several entries is one row.
+- Slots already cached before the history was deployed get no row.
+- `earliest_slot_day` is the earliest slot date among slots first seen or gone that day.
+- Coverage follows what people watch, a day's first fetch is a baseline (not "appeared"), and `gone_at` is when
+  the change was noticed. It can mean booked or withdrawn.
+
 ### Query keys
 
 `query_key` is a SHA-256 hash (first 16 bytes, hex) of the canonical summary query: municipality, payment type,

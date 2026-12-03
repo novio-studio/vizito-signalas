@@ -32,18 +32,37 @@ function median(values: number[]): number | null {
   return Math.round(sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2);
 }
 
+/** At most this many days are rolled up in one run; the rest follow in later runs. */
+export const ROLLUP_MAX_DAYS = 30;
+
+function nextDay(day: string): string {
+  return vilniusDate(vilniusEndOfDay(day) + 1);
+}
+
 /**
- * Rolls yesterday (Europe/Vilnius) up into slot_history_daily, once: the first run after midnight does it,
- * later runs see the settings mark and skip. Safe to repeat (INSERT OR REPLACE). Returns the day rolled up, or null.
+ * Rolls every day not yet rolled up (Europe/Vilnius), from the day after the last one rolled up to yesterday, into
+ * slot_history_daily: at most ROLLUP_MAX_DAYS per run, oldest first. With no mark yet, only yesterday. Each day is
+ * written with its settings mark in one batch, so a failure keeps the days done; safe to repeat (INSERT OR REPLACE).
+ * Returns the last day rolled up, or null when there was nothing to do.
  *
  * "Seen free that day" (earliest_slot_day) means first seen or gone that day: an open row says nothing about
  * whether the slot was still observed later.
  */
 export async function rollupSlotHistory(db: D1Database, now: number): Promise<string | null> {
-  const day = vilniusDate(vilniusMidnight(vilniusDate(now)) - 1);
+  const yesterday = vilniusDate(vilniusMidnight(vilniusDate(now)) - 1);
   const done = await db.prepare(`SELECT value FROM settings WHERE key = ?1`).bind(ROLLUP_KEY).first<{ value: string }>();
-  if (done && done.value >= day) return null;
+  if (done && done.value >= yesterday) return null;
 
+  let day = done ? nextDay(done.value) : yesterday;
+  let last: string | null = null;
+  for (let n = 0; n < ROLLUP_MAX_DAYS && day <= yesterday; n++, day = nextDay(day)) {
+    await rollupDay(db, day);
+    last = day;
+  }
+  return last;
+}
+
+async function rollupDay(db: D1Database, day: string): Promise<void> {
   const start = vilniusMidnight(day);
   const end = vilniusEndOfDay(day);
   const rows = await db
@@ -78,5 +97,4 @@ export async function rollupSlotHistory(db: D1Database, now: number): Promise<st
     ),
     db.prepare(`INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(ROLLUP_KEY, day),
   ]);
-  return day;
 }

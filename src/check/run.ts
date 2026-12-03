@@ -332,7 +332,7 @@ async function recordRun(db: D1Database, now: number, report: RunReport, log: (l
   }
 }
 
-/** Yesterday's slot history rollup, once per day. Never fails the run: a failed rollup is retried next run. */
+/** Slot history rollup of every missed day up to yesterday. Never fails the run: a failed day is retried next run. */
 async function rollupHistory(db: D1Database, now: number, log: (line: string) => void): Promise<void> {
   try {
     const day = await rollupSlotHistory(db, now);
