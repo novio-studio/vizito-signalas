@@ -46,6 +46,7 @@ export const HELP_TEXT = `<b>❓ Kaip tai veikia</b>
 • Laisvų laikų e.sveikata ieškau kas ${CHECK_INTERVAL_MINUTES} minučių visame jūsų laikotarpyje.
 • Kai rasiu, atsiųsiu vieną žinutę su anksčiausiais laikais. Vėliau rašysiu tik tada, kai atsiras dar ankstesnis laikas.
 • Jei laikas netinka, paspauskite „${BTN_KEEP_SEARCHING}“ – tada pranešiu apie kiekvieną naujai atsiradusį laiką jūsų laikotarpyje, ne tik apie ankstesnius. Apie jau esančius laikus nebepranešiu.
+• Kai užsiregistruosite, paspauskite „${BTN_BOOKED}“ – stebėjimą sustabdysiu. Vėliau jį galėsite tęsti.
 • Paspaudę „Registruotis“, pateksite į e.sveikata. Ten reikės prisijungti ir patvirtinti registraciją.
 • Kai baigsis jūsų pasirinktas terminas, pranešiu ir pasiūlysiu stebėti toliau.
 • Vienu metu galite turėti iki ${MAX_ACTIVE_WATCHES} aktyvių stebėjimų.

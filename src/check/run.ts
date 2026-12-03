@@ -6,6 +6,7 @@ import { GroupCache, rotateGroup, searchGroup, toAppointment, wantsEntry, watchW
 import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./digest";
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
 import { countDaily } from "../db/stats";
+import { rollupSlotHistory } from "./history";
 import { failingFetch, simulationMode } from "../dev/simulate";
 import { BTN_BOOKED, BTN_KEEP_SEARCHING, bookedData, expiryNotice, keepSearchingData } from "../bot/texts";
 import { Notifier } from "./notifier";
@@ -14,7 +15,10 @@ import { CHECK_INTERVAL_MIN, vilniusDate } from "./time";
 
 export { DAYS_WITH_SLOTS, MAX_CALENDAR_GROUPS, MAX_GROUP_REQUESTS, ROTATION_PER_GROUP } from "./coverage";
 
-/** Outgoing requests per invocation, e.sveikata, Telegram and admin alerts together. The Workers free plan allows ~50. */
+/**
+ * Outgoing requests per invocation, e.sveikata, Telegram and admin alerts together. It protects e.sveikata from
+ * our load, not a platform limit (Workers Paid allows far more): do not raise it for capacity.
+ */
 export const SUBREQUEST_BUDGET = 40;
 /** Requests the group checks leave unused, so the end-of-run admin alerts can always be sent. */
 export const ALERT_RESERVE = 2;
@@ -159,6 +163,7 @@ export async function runChecks(env: Env, options: RunOptions = {}): Promise<Run
       const expired = await expireWatches(db, vilniusDate(now), now);
       if (expired) report.expired = expired;
       await pruneExpired(db, now);
+      await rollupHistory(db, now, log);
       await sendExpiryNotices(db, notifier);
     }
 
@@ -324,6 +329,16 @@ async function recordRun(db: D1Database, now: number, report: RunReport, log: (l
     ]);
   } catch (error) {
     log(JSON.stringify({ event: "run_record_failed", error: String((error as Error)?.message ?? error) }));
+  }
+}
+
+/** Yesterday's slot history rollup, once per day. Never fails the run: a failed rollup is retried next run. */
+async function rollupHistory(db: D1Database, now: number, log: (line: string) => void): Promise<void> {
+  try {
+    const day = await rollupSlotHistory(db, now);
+    if (day) log(JSON.stringify({ event: "slot_history_rollup", day }));
+  } catch (error) {
+    log(JSON.stringify({ event: "slot_history_rollup_failed", error: String((error as Error)?.message ?? error) }));
   }
 }
 

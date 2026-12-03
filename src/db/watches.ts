@@ -1,5 +1,6 @@
 import { queryKey, type WatchCriteria } from "../check/criteria";
-import { DAY_MS, isIsoDate } from "../check/time";
+import { SLOT_HISTORY_DAILY_KEPT_MS, SLOT_HISTORY_KEPT_MS } from "../check/history";
+import { DAY_MS, isIsoDate, vilniusDate } from "../check/time";
 import { countDaily } from "./stats";
 
 export const MAX_ACTIVE_WATCHES = 3;
@@ -233,10 +234,15 @@ export async function expireWatches(db: D1Database, today: string, now: number):
   return result.meta.changes;
 }
 
-/** Deletes watches expired more than EXPIRED_KEPT_MS ago (with their notified rows) and old removal records. */
+/**
+ * Deletes watches expired more than EXPIRED_KEPT_MS ago (with their notified rows), old removal records and
+ * slot history past its retention (raw rows by first_seen_at, daily rollups by day).
+ */
 export async function pruneExpired(db: D1Database, now: number): Promise<void> {
   const cutoff = now - EXPIRED_KEPT_MS;
   await db.batch([
+    db.prepare(`DELETE FROM slot_history WHERE first_seen_at <= ?1`).bind(now - SLOT_HISTORY_KEPT_MS),
+    db.prepare(`DELETE FROM slot_history_daily WHERE day < ?1`).bind(vilniusDate(now - SLOT_HISTORY_DAILY_KEPT_MS)),
     db.prepare(`DELETE FROM notified WHERE watch_id IN (SELECT id FROM watches WHERE status = 'expired' AND expired_at <= ?1)`).bind(cutoff),
     db.prepare(`DELETE FROM watches WHERE status = 'expired' AND expired_at <= ?1`).bind(cutoff),
     db.prepare(`DELETE FROM removed_users WHERE removed_at <= ?1`).bind(cutoff),

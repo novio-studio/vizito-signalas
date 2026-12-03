@@ -4,8 +4,9 @@ import { digestMessage, escapeHtml, lithuanianDay, shortOrganization, titleCaseN
 import { limitConcurrency } from "../src/budget";
 import { runAdminCommand } from "../src/bot/admin";
 import { ALERT_RESERVE, GROUP_START_COST, MAX_SLOTS_PER_DIGEST, runChecks, SUBREQUEST_BUDGET } from "../src/check/run";
-import { vilniusEndOfDay } from "../src/check/time";
-import { createWatch, ensureUser, findDuplicateWatch, MAX_ACTIVE_WATCHES, setNotifyAny, setWatchStatus, WatchLimitError } from "../src/db/watches";
+import { rollupSlotHistory } from "../src/check/history";
+import { DAY_MS, vilniusEndOfDay } from "../src/check/time";
+import { createWatch, ensureUser, findDuplicateWatch, MAX_ACTIVE_WATCHES, pruneExpired, setNotifyAny, setWatchStatus, WatchLimitError } from "../src/db/watches";
 import type { Env } from "../src/env";
 import { forgetSlot } from "../src/dev/forget";
 import { setSimulatedFailure } from "../src/dev/simulate";
@@ -778,6 +779,117 @@ describe("coverage rules", () => {
     const keys = await db.prepare("SELECT DISTINCT query_key FROM watches WHERE id IN (?, ?)").bind(a, b).all();
     expect(keys.results).toHaveLength(1);
     await expect(createWatch(db, { chatId: ADMIN, criteria: CARDIO, untilDate: "2026-12-01", startDate: "2026-12-05" }, NOW)).rejects.toBeInstanceOf(RangeError);
+  });
+});
+
+describe("slot history", () => {
+  const history = async () =>
+    (await db.prepare("SELECT practitioner_id, service_id, slot_at, first_seen_at, baseline, gone_at FROM slot_history ORDER BY slot_at").all()).results;
+  const slotRow = (slotAt: number, firstSeen: number, baseline: number, goneAt: number | null) => ({
+    practitioner_id: "9000000001",
+    service_id: "145",
+    slot_at: slotAt,
+    first_seen_at: firstSeen,
+    baseline,
+    gone_at: goneAt,
+  });
+
+  it("baseline on a day's first fetch, appeared on a later one; no personal columns", async () => {
+    await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    kardio([
+      { id: 1, date: lt("2026-12-01T10:00") },
+      { id: 2, date: lt("2026-12-02T10:00") },
+    ]);
+    await run();
+    expect(await history()).toEqual([slotRow(lt("2026-12-01T10:00"), NOW, 1, null), slotRow(lt("2026-12-02T10:00"), NOW, 1, null)]);
+    expect(await row("SELECT organization_id, profession_code FROM slot_history LIMIT 1")).toEqual({ organization_id: ORG, profession_code: 221221 });
+
+    // An earlier slot on an already fetched day appeared.
+    net.groups[0]!.slots.push({ id: 3, date: lt("2026-12-01T09:00") });
+    await run({ now: NOW + 15 * MIN });
+    expect((await history())[0]).toEqual(slotRow(lt("2026-12-01T09:00"), NOW + 15 * MIN, 0, null));
+    expect(await history()).toHaveLength(3);
+
+    const columns = (await db.prepare("SELECT name FROM pragma_table_info('slot_history') UNION ALL SELECT name FROM pragma_table_info('slot_history_daily')").all<{ name: string }>()).results;
+    expect(columns.map((c) => c.name).filter((n) => /chat|user|watch|email/i.test(n))).toEqual([]);
+  });
+
+  it("gone: a slot missing from its day's new fetch, and every slot of a day the calendar no longer lists", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    kardio([
+      { id: 1, date: lt("2026-12-01T09:00") },
+      { id: 2, date: lt("2026-12-01T10:00") },
+      { id: 3, date: lt("2026-12-02T10:00") },
+    ]);
+    await run();
+    // An 'any' watch keeps the whole window cached (an 'earlier' one forgets entries past its frontier: not "gone").
+    await setNotifyAny(db, USER, id, NOW + MIN);
+
+    net.groups[0]!.slots.shift();
+    await run({ now: NOW + 15 * MIN });
+    expect((await history()).map((r) => r.gone_at)).toEqual([NOW + 15 * MIN, null, null]);
+
+    net.groups[0]!.slots.shift();
+    await run({ now: NOW + 30 * MIN });
+    expect((await history()).map((r) => r.gone_at)).toEqual([NOW + 15 * MIN, NOW + 30 * MIN, null]);
+  });
+
+  it("not gone: a slot whose time passed, or a group cache dropped because nobody watches it", async () => {
+    const id = await createWatch(db, { chatId: USER, criteria: CARDIO, untilDate: null }, NOW);
+    kardio([
+      { id: 1, date: lt("2026-11-20T12:30") },
+      { id: 2, date: lt("2026-12-01T10:00") },
+    ]);
+    await run();
+    expect(await history()).toHaveLength(2);
+
+    // 12:30 has passed: the portal no longer lists it, and the day leaves the calendar.
+    await run({ now: NOW + 45 * MIN });
+    await setWatchStatus(db, USER, id, "paused");
+    net.groups[0]!.slots = [];
+    await run({ now: NOW + 60 * MIN });
+    expect(await row("SELECT COUNT(*) AS n FROM search_dates")).toEqual({ n: 0 });
+    expect((await history()).map((r) => r.gone_at)).toEqual([null, null]);
+  });
+
+  it("rolls yesterday up once, on the first run after Vilnius midnight, and can redo it", async () => {
+    const insert = (org: number, slotAt: string, firstSeen: string, baseline: number, gone: string | null) =>
+      db
+        .prepare("INSERT INTO slot_history (organization_id, profession_code, service_id, slot_at, first_seen_at, baseline, gone_at) VALUES (?, 221221, '145', ?, ?, ?, ?)")
+        .bind(org, lt(slotAt), lt(firstSeen), baseline, gone === null ? null : lt(gone))
+        .run();
+    await insert(ORG, "2026-12-01T09:00", "2026-11-20T10:00", 0, "2026-11-20T10:30"); // appeared and went: 30 min
+    await insert(ORG, "2026-11-28T10:00", "2026-11-20T11:00", 0, "2026-11-20T12:30"); // 90 min
+    await insert(ORG, "2026-11-25T08:00", "2026-11-20T08:00", 1, null); // baseline: not new, but seen free
+    await insert(ORG, "2026-12-05T08:00", "2026-11-19T08:00", 0, "2026-11-20T09:00"); // gone only
+    await insert(7, "2026-11-23T08:00", "2026-11-21T00:01", 0, null); // today: not yet
+
+    const afterMidnight = lt("2026-11-21T00:05");
+    await run({ now: afterMidnight });
+    const expected = [{ day: "2026-11-20", organization_id: ORG, profession_code: 221221, new_slots: 2, gone_slots: 3, median_free_minutes: 60, earliest_slot_day: "2026-11-25" }];
+    const daily = async () => (await db.prepare("SELECT * FROM slot_history_daily").all()).results;
+    expect(await daily()).toEqual(expected);
+
+    // Later runs that day do nothing; with the mark gone, the same rows are written again.
+    expect(await rollupSlotHistory(db, afterMidnight + 15 * MIN)).toBeNull();
+    await db.prepare("DELETE FROM settings WHERE key = 'slot_history_rollup'").run();
+    expect(await rollupSlotHistory(db, afterMidnight + 30 * MIN)).toBe("2026-11-20");
+    expect(await daily()).toEqual(expected);
+  });
+
+  it("retention: raw rows ~90 days after first seen, daily rollups ~2 years", async () => {
+    for (const daysAgo of [91, 89]) {
+      await db
+        .prepare("INSERT INTO slot_history (organization_id, service_id, slot_at, first_seen_at) VALUES (?, '145', ?, ?)")
+        .bind(ORG, NOW + daysAgo, NOW - daysAgo * DAY_MS)
+        .run();
+    }
+    for (const day of ["2024-11-19", "2024-11-21"]) {
+      await db.prepare("INSERT INTO slot_history_daily (day, organization_id, profession_code, new_slots, gone_slots) VALUES (?, ?, 0, 1, 0)").bind(day, ORG).run();
+    }
+    await pruneExpired(db, NOW);
+    expect(await row("SELECT GROUP_CONCAT(first_seen_at) AS kept FROM slot_history")).toEqual({ kept: String(NOW - 89 * DAY_MS) });
+    expect(await row("SELECT GROUP_CONCAT(day) AS kept FROM slot_history_daily")).toEqual({ kept: "2024-11-21" });
   });
 });
 

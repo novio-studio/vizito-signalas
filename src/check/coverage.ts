@@ -169,15 +169,49 @@ function practitionerOf(criteria: WatchCriteria, g: SummaryGroup): string | null
   return criteria.specialistId != null ? String(criteria.specialistId) : toId(g.practitionerId);
 }
 
-/** Everything cached for one query group, loaded from and saved to D1 in one go. */
+/** The check that is changing a group's rows, as the slot history diff needs it. */
+export interface Observation {
+  now: number;
+  /** The group's window (epoch ms, inclusive). */
+  left: number;
+  right: number;
+  /** From the query's criteria; 0 = none (doctor search). */
+  professionCode: number;
+}
+
+/** [organization_id, practitioner_id, service_id, slot_at]: a slot_history key without the profession. */
+type HistoryKey = [number, string, string, number];
+
+/**
+ * Everything cached for one query group, loaded from and saved to D1 in one go.
+ *
+ * Saving also records slot availability history (migrations/0013_slot_history.sql) by diffing each changed day
+ * row against the row as loaded or last saved:
+ * - a slot id in the new row only appeared, if the day had a row before or the baseline rule marks it new
+ *   (n > 0); otherwise it is a baseline slot (already there when its day was first fetched);
+ * - a slot id in the old row only is gone, if its time is still ahead and inside the window; the same for every
+ *   slot of a day the calendar no longer lists and of an entry the summary no longer has;
+ * - a row dropped for any other reason (nobody can use the entry, outside the watches' interest, the window
+ *   moved), a slot whose time passed, and the whole cache being dropped by the run are not "gone".
+ */
 export class GroupCache {
   readonly entries = new Map<string, EntryState>();
   readonly rows = new Map<string, Map<number, DateRow>>();
   private readonly dirtyEntries = new Set<string>();
   private readonly deletedEntries = new Set<string>();
   private readonly dirtyRows = new Map<string, Set<number>>();
+  /** Slots of each day as loaded or last saved: the old side of the history diff. */
+  private readonly savedRows = new Map<string, Map<number, CachedSlot[]>>();
+  /** Days removed because the calendar no longer lists them: their open slots are gone. */
+  private readonly emptiedRows = new Map<string, Set<number>>();
+  private observation: Observation | null = null;
 
   constructor(readonly queryKey: string) {}
+
+  /** Called by every search before it changes rows; without it, save() records no history. */
+  observe(observation: Observation): void {
+    this.observation = observation;
+  }
 
   static async load(db: D1Database, queryKey: string): Promise<GroupCache> {
     const cache = new GroupCache(queryKey);
@@ -217,7 +251,9 @@ export class GroupCache {
     }
     for (const r of rows.results) {
       try {
-        cache.rowsOf(r.entry_key).set(r.day, { slots: JSON.parse(r.slots_json) as CachedSlot[], fetchedAt: r.fetched_at });
+        const slots = JSON.parse(r.slots_json) as CachedSlot[];
+        cache.rowsOf(r.entry_key).set(r.day, { slots, fetchedAt: r.fetched_at });
+        cache.savedOf(r.entry_key).set(r.day, slots);
       } catch {
         // ignore: the day is fetched again when needed
       }
@@ -231,26 +267,110 @@ export class GroupCache {
     return rows;
   }
 
+  private savedOf(key: string): Map<number, CachedSlot[]> {
+    let rows = this.savedRows.get(key);
+    if (!rows) this.savedRows.set(key, (rows = new Map()));
+    return rows;
+  }
+
   setEntry(entry: EntryState): void {
     this.entries.set(entry.key, entry);
     this.dirtyEntries.add(entry.key);
     this.deletedEntries.delete(entry.key);
   }
 
+  /** The summary no longer has this entry: its open slots inside the window are gone. */
   deleteEntry(key: string): void {
     this.entries.delete(key);
     this.rows.delete(key);
     this.dirtyRows.delete(key);
+    this.emptiedRows.delete(key);
     this.dirtyEntries.delete(key);
     this.deletedEntries.add(key);
   }
 
-  setRow(key: string, day: number, row: DateRow | null): void {
+  /** `emptied`: the row is removed because the calendar no longer lists its day (its open slots are gone). */
+  setRow(key: string, day: number, row: DateRow | null, emptied = false): void {
     if (row) this.rowsOf(key).set(day, row);
     else this.rowsOf(key).delete(day);
     let days = this.dirtyRows.get(key);
     if (!days) this.dirtyRows.set(key, (days = new Set()));
     days.add(day);
+    let emptiedDays = this.emptiedRows.get(key);
+    if (!row && emptied) {
+      if (!emptiedDays) this.emptiedRows.set(key, (emptiedDays = new Set()));
+      emptiedDays.add(day);
+    } else emptiedDays?.delete(day);
+  }
+
+  /** slot_history statements for what changed since the rows were loaded or last saved. */
+  private historyStatements(db: D1Database): D1PreparedStatement[] {
+    const o = this.observation;
+    if (!o) return [];
+    /** [...HistoryKey, first_seen_at, baseline] */
+    const seen: [...HistoryKey, number, number][] = [];
+    const gone: HistoryKey[] = [];
+    const keyOf = (entry: string, s: CachedSlot): HistoryKey | null => {
+      const [org, service] = entry.split(":");
+      const organizationId = Number(org);
+      return Number.isFinite(organizationId) && service ? [organizationId, s.p ?? "", service, s.t] : null;
+    };
+    const open = (s: CachedSlot) => s.t > o.now && s.t >= o.left && s.t <= o.right;
+    const addGone = (entry: string, slots: CachedSlot[]) => {
+      for (const s of slots) {
+        const k = open(s) ? keyOf(entry, s) : null;
+        if (k) gone.push(k);
+      }
+    };
+
+    for (const entry of this.deletedEntries) for (const slots of this.savedRows.get(entry)?.values() ?? []) addGone(entry, slots);
+    for (const [entry, days] of this.dirtyRows) {
+      for (const day of days) {
+        const old = this.savedRows.get(entry)?.get(day);
+        const row = this.rows.get(entry)?.get(day);
+        if (!row) {
+          if (old && this.emptiedRows.get(entry)?.has(day)) addGone(entry, old);
+          continue;
+        }
+        const before = new Set(old?.map((s) => s.id));
+        const after = new Set(row.slots.map((s) => s.id));
+        for (const s of row.slots) {
+          const k = before.has(s.id) ? null : keyOf(entry, s);
+          if (!k) continue;
+          const appeared = old !== undefined || s.n > 0;
+          seen.push([...k, appeared && s.n > 0 ? s.n : row.fetchedAt, appeared ? 0 : 1]);
+        }
+        if (old) addGone(entry, old.filter((s) => !after.has(s.id)));
+      }
+    }
+
+    // One statement each, whatever the number of slots: the slots travel as one JSON parameter.
+    const statements: D1PreparedStatement[] = [];
+    if (seen.length) {
+      statements.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO slot_history (organization_id, profession_code, practitioner_id, service_id, slot_at, first_seen_at, baseline)
+             SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
+               json_extract(value, '$[4]'), json_extract(value, '$[5]')
+             FROM json_each(?2)`,
+          )
+          .bind(o.professionCode, JSON.stringify(seen)),
+      );
+    }
+    if (gone.length) {
+      statements.push(
+        db
+          .prepare(
+            `UPDATE slot_history SET gone_at = ?1
+             WHERE gone_at IS NULL AND (organization_id, profession_code, practitioner_id, service_id, slot_at) IN (
+               SELECT json_extract(value, '$[0]'), ?2, json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]')
+               FROM json_each(?3))`,
+          )
+          .bind(o.now, o.professionCode, JSON.stringify(gone)),
+      );
+    }
+    return statements;
   }
 
   /** Adds `n` slots to an entry's uncached pool (negative: a day moved from the pool into the cache). */
@@ -297,9 +417,19 @@ export class GroupCache {
         );
       }
     }
+    statements.push(...this.historyStatements(db));
+    for (const key of this.deletedEntries) this.savedRows.delete(key);
+    for (const [key, days] of this.dirtyRows) {
+      for (const day of days) {
+        const row = this.rows.get(key)?.get(day);
+        if (row) this.savedOf(key).set(day, row.slots);
+        else this.savedRows.get(key)?.delete(day);
+      }
+    }
     this.dirtyEntries.clear();
     this.deletedEntries.clear();
     this.dirtyRows.clear();
+    this.emptiedRows.clear();
     if (statements.length) await db.batch(statements);
   }
 }
@@ -350,6 +480,10 @@ class Search {
     this.criteria = watches[0]!.criteria;
   }
 
+  private observe(): void {
+    this.cache.observe({ now: this.ctx.now, left: this.left, right: this.right, professionCode: this.criteria.professionCode ?? 0 });
+  }
+
   /** Requests affordable now, up to `want`. */
   affordable(want: number): number {
     return Math.max(0, Math.min(want, this.cap - this.used, this.ctx.budget.remaining - this.ctx.reserve));
@@ -363,6 +497,7 @@ class Search {
     const { left, right } = groupWindow(this.watches);
     this.left = left;
     this.right = right;
+    this.observe();
     this.used++;
     const { body } = await this.ctx.client.searchSummary({ ...summaryQuery(this.criteria), leftBound: left, rightBound: right });
 
@@ -488,7 +623,9 @@ class Search {
       const day = dayOf(cur.earliest);
       if (marks.has(day) && !rows.has(day)) marks.set(day, Math.max(marks.get(day)!, prev.earliest));
     }
-    for (const day of [...rows.keys()]) if (!marks.has(day)) this.cache.setRow(key, day, null);
+    // Days the calendar no longer lists: inside the window they have no free slots left (emptied); slots of a
+    // day that left the window are kept out of the history by its window check.
+    for (const day of [...rows.keys()]) if (!marks.has(day)) this.cache.setRow(key, day, null, true);
 
     // New days and the day of a new earlier earliest time.
     const wanted = [...marks].filter(([day, nb]) => nb > 0 && !rows.has(day) && inHull(day, hull)).map(([day]) => day);
@@ -654,6 +791,7 @@ class Search {
     const { left, right } = groupWindow(this.watches);
     this.left = left;
     this.right = right;
+    this.observe();
     const candidates: { key: string; day: number; rank: number }[] = [];
     for (const [key, entry] of this.cache.entries) {
       if (!entry.dates || entry.right !== right) continue;
