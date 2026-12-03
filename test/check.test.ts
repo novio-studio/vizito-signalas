@@ -187,6 +187,7 @@ describe("checking flow", () => {
     expect(msg.reply_markup.inline_keyboard).toEqual([
       [{ text: "Registruotis 09:40", url: "https://ipr.esveikata.lt/appointment/9001?healthCareService=145&practitionerId=555" }],
       [{ text: "Netinka – ieškoti toliau", callback_data: `m:${id}` }],
+      [{ text: "✅ Užsiregistravau", callback_data: `b:${id}` }],
     ]);
     expect(await row("SELECT appointment_id FROM notified WHERE watch_id = ?", id)).toEqual({ appointment_id: "9001" });
     expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-01T09:40")).toISOString() });
@@ -268,6 +269,7 @@ describe("checking flow", () => {
       "Registruotis gruod. 1 d. 12:00",
       "Registruotis gruod. 2 d. 09:00",
       "Netinka – ieškoti toliau",
+      "✅ Užsiregistravau",
     ]);
     expect(reply_markup.inline_keyboard[4][0].url).toBe("https://ipr.esveikata.lt/appointment/109?healthCareService=145&practitionerId=9000000001");
     expect(await row("SELECT COUNT(*) AS n FROM notified WHERE watch_id = ?", id)).toEqual({ n: 5 });
@@ -299,7 +301,7 @@ describe("checking flow", () => {
     expect(net.messages).toHaveLength(1);
     expect(net.messages[0].text).toContain("<b>08:30</b> – ");
     expect(net.messages[0].text).not.toContain("10:00");
-    expect(net.messages[0].reply_markup.inline_keyboard).toHaveLength(2);
+    expect(net.messages[0].reply_markup.inline_keyboard).toHaveLength(3);
     expect(await row("SELECT frontier_at FROM watches WHERE id = ?", id)).toEqual({ frontier_at: new Date(lt("2026-12-03T08:30")).toISOString() });
   });
 

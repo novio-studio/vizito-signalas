@@ -13,6 +13,12 @@ export const BTN_HELP = "❓ Pagalba";
 export const BTN_KEEP_SEARCHING = "Netinka – ieškoti toliau";
 export const keepSearchingData = (watchId: number) => `m:${watchId}`;
 export const KEEP_SEARCHING_OK = "Gerai – toliau pranešiu apie kiekvieną naujai atsiradusį laiką jūsų pasirinktu laikotarpiu, ne tik apie ankstesnius.";
+/** Last row of every digest, after BTN_KEEP_SEARCHING: pauses the watch and counts a reported booking. */
+export const BTN_BOOKED = "✅ Užsiregistravau";
+export const bookedData = (watchId: number) => `b:${watchId}`;
+export const BOOKED_OK = "Puiku! Stebėjimą sustabdžiau. Sėkmės vizite.";
+/** Under BOOKED_OK: the watch list's own resume callback (r:), which turns that message into the watch card. */
+export const bookedButtons = (watchId: number): ReplyMarkup => inlineKeyboard([[{ text: "▶️ Tęsti stebėjimą", callback_data: `r:${watchId}` }]]);
 
 export const MENU: ReplyMarkup = {
   keyboard: [[{ text: BTN_NEW }], [{ text: BTN_LIST }], [{ text: BTN_HELP }]],

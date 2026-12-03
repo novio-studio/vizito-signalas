@@ -10,6 +10,7 @@ import {
   listWatches,
   recordConsent,
   removeGoneUser,
+  reportBooked,
   setNotifyAny,
   setWatchStatus,
   WatchLimitError,
@@ -177,6 +178,17 @@ async function onCallback(ctx: Ctx, query: CallbackQuery): Promise<void> {
     if (result !== "switched") return ctx.api.answer(query.id, result === "already" ? t.KEEP_SEARCHING_OK : undefined);
     await ctx.api.answer(query.id);
     return ctx.api.send(chatId, t.KEEP_SEARCHING_OK);
+  }
+
+  // "✅ Užsiregistravau" on a digest: same rules as m:. Only a real active → paused change is counted; an already
+  // paused or expired watch gets the same reply without a count.
+  const booked = /^b:(\d{1,15})$/.exec(data);
+  if (booked) {
+    const watchId = Number(booked[1]);
+    const result = await reportBooked(ctx.db, chatId, watchId, ctx.now);
+    await ctx.api.answer(query.id);
+    if (result === "not_found") return;
+    return ctx.api.send(chatId, t.BOOKED_OK, t.bookedButtons(watchId));
   }
 
   const m = /^(p|r|d|dy|dn|x):(\d{1,15})$/.exec(data);

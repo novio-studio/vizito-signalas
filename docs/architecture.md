@@ -210,6 +210,9 @@ filters and dates (start and until) are applied afterwards.
        stores `any_since`. From then on only slots that newly appeared after that moment, anywhere in the window;
        slots that already existed are never sent.
 
+     The last button, **✅ Užsiregistravau** (`b:<watch id>`), pauses an active watch and adds 1 to
+     `daily_stats.bookings_reported`; nothing else is stored.
+
      Only after Telegram confirms delivery are the slot ids written to `notified` and the frontier moved to the
      latest slot shown. No slot is ever sent twice to the same watch.
 6. **Leftover budget.** What the due groups did not use (minus the alert reserve) refreshes cached days:

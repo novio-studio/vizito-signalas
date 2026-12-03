@@ -65,6 +65,7 @@ atsiranda tinkamas laisvas laikas.
   todėl žinučių nebus per daug. Jei laikas netinka, paspauskite „Netinka – ieškoti toliau“ – tada botas praneš
   apie kiekvieną naujai atsiradusį laiką jūsų laikotarpyje, ne tik apie ankstesnius. Apie jau esančius laikus
   nebepraneš.
+- Užsiregistravę paspauskite „✅ Užsiregistravau“ po pranešimu – stebėjimas bus sustabdytas.
 - Pažymi, jei vizitui reikia siuntimo arba jei vizitas mokamas.
 - Kai baigiasi jūsų pasirinktas terminas, praneša ir pasiūlo stebėti dar mėnesį.
 - Vienu metu galite turėti iki 3 stebėjimų. Juos galite pristabdyti, vėl įjungti arba ištrinti

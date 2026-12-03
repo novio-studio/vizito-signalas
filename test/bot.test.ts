@@ -219,6 +219,48 @@ describe("callback ownership", () => {
     expect(answers()).toHaveLength(3);
   });
 
+  it("Užsiregistravau: pauses the owner's watch and counts once; a second press and a foreign watch are not counted", async () => {
+    const booked = async () => (await row<{ n: number | null }>("SELECT SUM(bookings_reported) AS n FROM daily_stats"))!.n ?? 0;
+    await send(callback(BOB, texts.bookedData(aliceWatch)));
+    expect(await status(aliceWatch)).toBe("active");
+    expect(await booked()).toBe(0);
+    expect(sent()).toHaveLength(0);
+
+    await send(callback(ALICE, texts.bookedData(aliceWatch)));
+    expect(await status(aliceWatch)).toBe("paused");
+    expect(await booked()).toBe(1);
+    expect(sent().map((m) => [m.chat_id, m.text, m.reply_markup.inline_keyboard])).toEqual([
+      [ALICE, texts.BOOKED_OK, [[{ text: "▶️ Tęsti stebėjimą", callback_data: `r:${aliceWatch}` }]]],
+    ]);
+
+    // An immediate double tap is swallowed by the chat_limits guard.
+    await send(callback(ALICE, texts.bookedData(aliceWatch)));
+    expect(sent()).toHaveLength(1);
+    // A later press on the already paused watch: the same reply, no count. The digest itself is never edited.
+    await handleUpdate(env, callback(ALICE, texts.bookedData(aliceWatch)), { fetch: fakeFetch, now: NOW + 60_000 });
+    expect(await status(aliceWatch)).toBe("paused");
+    expect(await booked()).toBe(1);
+    expect(sent().map((m) => m.text)).toEqual([texts.BOOKED_OK, texts.BOOKED_OK]);
+    expect(edits()).toHaveLength(0);
+    expect(answers()).toHaveLength(4);
+
+    await send(message(ADMIN, "/stats"));
+    expect(sent().at(-1).text.match(/pranešta apie užsiregistravimą: \d+/g)).toEqual(["pranešta apie užsiregistravimą: 1", "pranešta apie užsiregistravimą: 1"]);
+  });
+
+  it("Užsiregistravau: a deleted watch is ignored; Tęsti stebėjimą resumes", async () => {
+    await send(callback(ALICE, texts.bookedData(aliceWatch)));
+    await send(callback(ALICE, `r:${aliceWatch}`));
+    expect(await status(aliceWatch)).toBe("active");
+    expect(edits().at(-1).text).toContain("Kardiologas");
+
+    await send(callback(ALICE, `dy:${aliceWatch}`));
+    calls = [];
+    await send(callback(ALICE, texts.bookedData(aliceWatch)));
+    expect(calls.map((c) => c.method)).toEqual(["answerCallbackQuery"]);
+    expect(await count("SELECT COUNT(*) AS n FROM daily_stats WHERE bookings_reported > 0")).toBe(1);
+  });
+
   it("owner can pause, resume and delete with confirmation", async () => {
     await send(callback(ALICE, `p:${aliceWatch}`));
     expect(await status(aliceWatch)).toBe("paused");

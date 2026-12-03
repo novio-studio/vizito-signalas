@@ -76,17 +76,20 @@ async function stats(db: D1Database, now: number): Promise<string> {
     .prepare(
       `SELECT MIN(day) AS first_day,
               COALESCE(SUM(new_users), 0) AS users, COALESCE(SUM(watches_created), 0) AS watches, COALESCE(SUM(notifications_sent), 0) AS sent,
+              COALESCE(SUM(bookings_reported), 0) AS booked,
               COALESCE(SUM(CASE WHEN day >= ?1 THEN new_users END), 0) AS users30,
               COALESCE(SUM(CASE WHEN day >= ?1 THEN watches_created END), 0) AS watches30,
-              COALESCE(SUM(CASE WHEN day >= ?1 THEN notifications_sent END), 0) AS sent30
+              COALESCE(SUM(CASE WHEN day >= ?1 THEN notifications_sent END), 0) AS sent30,
+              COALESCE(SUM(CASE WHEN day >= ?1 THEN bookings_reported END), 0) AS booked30
        FROM daily_stats`,
     )
     .bind(since30)
-    .first<{ first_day: string | null; users: number; watches: number; sent: number; users30: number; watches30: number; sent30: number }>())!;
-  const block = (users: number, watches: number, sent: number) => [
+    .first<{ first_day: string | null; users: number; watches: number; sent: number; booked: number; users30: number; watches30: number; sent30: number; booked30: number }>())!;
+  const block = (users: number, watches: number, sent: number, booked: number) => [
     `  nauji naudotojai: ${users}`,
     `  sukurti stebėjimai: ${watches}`,
     `  išsiųsti pranešimai: ${sent}`,
+    `  pranešta apie užsiregistravimą: ${booked}`,
   ];
   return [
     "<b>📊 Statistika</b>",
@@ -96,9 +99,9 @@ async function stats(db: D1Database, now: number): Promise<string> {
     `Užklausų grupės (aktyvios): ${r.groups}`,
     `Pranešimai per 24 val.: ${r.digests} (paleidimų: ${r.runs})`,
     "Per 30 d.:",
-    ...block(totals.users30, totals.watches30, totals.sent30),
+    ...block(totals.users30, totals.watches30, totals.sent30, totals.booked30),
     totals.first_day ? `Iš viso nuo ${totals.first_day}:` : "Iš viso: dar nėra duomenų",
-    ...(totals.first_day ? block(totals.users, totals.watches, totals.sent) : []),
+    ...(totals.first_day ? block(totals.users, totals.watches, totals.sent, totals.booked) : []),
   ].join("\n");
 }
 

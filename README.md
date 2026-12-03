@@ -70,6 +70,7 @@ appears. You then register yourself in e.sveikata, as usual.
   **Netinka – ieškoti toliau** button under every notification switches that watch to report every slot that
   newly appears anywhere within its dates, not only earlier ones; slots that already existed are not sent. No
   slot is reported twice.
+- **Booked.** The **✅ Užsiregistravau** button, the last one under every notification, pauses that watch.
 - **Expiry and extend.** When the until date passes, the watch ends with a short summary and a one-tap
   "watch one more month" button.
 - **Privacy-friendly `/delete`.** One command removes everything the bot stores about you. Users who block the

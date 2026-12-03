@@ -337,13 +337,13 @@ describe("gone chats", () => {
     const today = async () => row("SELECT * FROM daily_stats WHERE day = '2026-12-10'");
     await ensureUser(db, DAVE, false, NOW);
     await ensureUser(db, DAVE, false, NOW); // an existing user is not counted again
-    expect(await today()).toEqual({ day: "2026-12-10", new_users: 4, watches_created: 0, notifications_sent: 0 });
+    expect(await today()).toEqual({ day: "2026-12-10", new_users: 4, watches_created: 0, notifications_sent: 0, bookings_reported: 0 });
 
     await createWatch(db, { chatId: DAVE, criteria: CARDIO, untilDate: null }, NOW);
     net.slotAt = lt("2026-12-12T10:00");
     await run(NOW);
     expect(net.messages).toHaveLength(1);
-    expect(await today()).toEqual({ day: "2026-12-10", new_users: 4, watches_created: 1, notifications_sent: 1 });
+    expect(await today()).toEqual({ day: "2026-12-10", new_users: 4, watches_created: 1, notifications_sent: 1, bookings_reported: 0 });
     expect(await count("SELECT COUNT(*) AS n FROM daily_stats")).toBe(1);
 
     await handle(message(ADMIN, "/stats"), NOW);

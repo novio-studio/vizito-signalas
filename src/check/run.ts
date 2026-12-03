@@ -7,7 +7,7 @@ import { criteriaTitle, digestMessage, titleCaseName, type DigestSlot } from "./
 import { expireWatches, pruneExpired, type WatchView } from "../db/watches";
 import { countDaily } from "../db/stats";
 import { failingFetch, simulationMode } from "../dev/simulate";
-import { BTN_KEEP_SEARCHING, expiryNotice, keepSearchingData } from "../bot/texts";
+import { BTN_BOOKED, BTN_KEEP_SEARCHING, bookedData, expiryNotice, keepSearchingData } from "../bot/texts";
 import { Notifier } from "./notifier";
 import { messageBody, type Sleep } from "./telegram";
 import { CHECK_INTERVAL_MIN, vilniusDate } from "./time";
@@ -616,7 +616,8 @@ async function notifyWatch(
     fresh.map(([, found]) => found),
   );
   const keepSearching = { text: BTN_KEEP_SEARCHING, callback_data: keepSearchingData(watch.id) };
-  const outcome = await notifier.send(watch.chat_id, messageBody(watch.chat_id, text, [...buttons, keepSearching], "HTML"));
+  const booked = { text: BTN_BOOKED, callback_data: bookedData(watch.id) };
+  const outcome = await notifier.send(watch.chat_id, messageBody(watch.chat_id, text, [...buttons, keepSearching, booked], "HTML"));
   switch (outcome.kind) {
     case "budget":
       return { sent: 0, error: null, budgetExhausted: true };

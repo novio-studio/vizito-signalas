@@ -1,6 +1,6 @@
 import { vilniusDate } from "../check/time";
 
-export type DailyCounter = "new_users" | "watches_created" | "notifications_sent";
+export type DailyCounter = "new_users" | "watches_created" | "notifications_sent" | "bookings_reported";
 
 /**
  * Adds one to today's (Europe/Vilnius) total in daily_stats. Never throws: a failed count must not break the

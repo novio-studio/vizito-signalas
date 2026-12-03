@@ -147,6 +147,24 @@ export async function setNotifyAny(db: D1Database, chatId: number, watchId: numb
   return (await getWatch(db, chatId, watchId)) ? "already" : "not_found";
 }
 
+/**
+ * "Užsiregistravau": the person booked a visit, so the watch stops sending. Only a real active → paused change of
+ * the chat's own watch counts (bookings_reported); an already paused, expired, someone else's or deleted watch
+ * changes nothing and is not counted. Nothing else is stored: no flag, no time, no log line.
+ * "paused" = this call paused it; "unchanged" = the watch exists but was not active; "not_found" otherwise.
+ */
+export async function reportBooked(db: D1Database, chatId: number, watchId: number, now = Date.now()): Promise<"paused" | "unchanged" | "not_found"> {
+  const result = await db
+    .prepare(`UPDATE watches SET status = 'paused' WHERE id = ?1 AND chat_id = ?2 AND status = 'active'`)
+    .bind(watchId, chatId)
+    .run();
+  if (result.meta.changes > 0) {
+    await countDaily(db, "bookings_reported", now);
+    return "paused";
+  }
+  return (await getWatch(db, chatId, watchId)) ? "unchanged" : "not_found";
+}
+
 /** A watch as shown in the bot's "my watches" list. */
 export interface WatchView {
   id: number;
